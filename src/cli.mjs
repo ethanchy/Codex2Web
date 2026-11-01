@@ -1,0 +1,32 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { discoverApp } from './discovery.mjs';
+import { startGateway } from './server.mjs';
+import { DATA_ROOT } from './paths.mjs';
+
+const args = process.argv.slice(2);
+const command = args[0] || 'start';
+const value = key => { const index = args.indexOf(key); return index >= 0 ? args[index + 1] : undefined; };
+try {
+  if (command === 'doctor') {
+    const app = discoverApp(value('--app'));
+    console.log(JSON.stringify({ app: { version: app.version, path: app.root, fingerprint: app.fingerprint, compatibleStructure: app.compatibleStructure, missing: app.missing },
+      architecture: 'attach-to-running-app', dependencies: 'Node.js only', runtimeCopy: false, settings: path.join(DATA_ROOT, 'settings.json') }, null, 2));
+  } else if (command === 'start') {
+    const port = Number(value('--port') || 4237);
+    const cdpPort = Number(value('--cdp-port') || 9222);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口必须在 1–65535 之间');
+    const lan = args.includes('--lan') ? true : args.includes('--local') ? false : undefined;
+    const gateway = await startGateway({ port, cdpPort, lan, appPath: value('--app'), onStop: () => process.exit(0) });
+    console.log(`Codex2Web 已启动：${gateway.address}\n直接连接 Codex App，未复制桌面运行时。\n按 Ctrl+C 停止网关，App 继续运行。`);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => void gateway.stop());
+    gateway.bridge.on('diagnostic', item => {
+      fs.mkdirSync(DATA_ROOT, { recursive: true });
+      const file = path.join(DATA_ROOT, 'gateway.log');
+      if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, `${file}.old`);
+      fs.appendFileSync(file, `${item.at} ${item.level} ${item.message}\n`);
+    });
+  } else {
+    console.log('使用：node src/cli.mjs start [--lan] [--port 4237] [--cdp-port 9222] [--app 路径]\n诊断：node src/cli.mjs doctor');
+  }
+} catch (error) { console.error(`Codex2Web：${error.message}`); process.exitCode = 1; }

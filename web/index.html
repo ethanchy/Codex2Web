@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Codex2Web · 启动中心</title>
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+<main class="launch-center">
+  <header>
+    <div class="heading"><h1>Codex2Web</h1><p>桌面网页网关</p></div>
+    <button id="stop-open" class="text-button" type="button" hidden>停止网关</button>
+  </header>
+
+  <section class="connection card">
+    <div class="card-title"><span>连接状态</span><span id="state" class="badge">检测中</span></div>
+    <h2 id="step-title">正在检测 Codex App</h2>
+    <p id="state-text" aria-live="polite">请稍候。</p>
+    <div class="actions">
+      <button id="app-action" class="primary" disabled>检测中</button>
+      <a id="open-workspace" class="primary" href="/codex/index.html" hidden>打开工作区 <span>↗</span></a>
+    </div>
+    <div id="gateway-recovery" hidden>
+      <p id="recovery-text"></p>
+      <button id="retry-gateway" class="secondary" type="button">重新检测</button>
+    </div>
+    <div class="status-strip"><span id="gateway-state"><i class="dot good"></i>网关运行中</span><span id="app-state"><i class="dot"></i>检测 App</span></div>
+    <p id="action-message" class="feedback" role="status" hidden></p>
+  </section>
+
+  <section class="card remote-access">
+    <div class="card-title"><span>其他设备访问</span><span id="lan-state" class="badge muted">仅本机</span></div>
+    <div class="access-grid">
+      <div>
+        <form id="access-form">
+          <div id="password-fields">
+            <label for="password">访问密码 <span id="password-note"></span></label>
+            <input id="password" type="password" minlength="10" maxlength="256" autocomplete="new-password" placeholder="至少 10 个字符">
+            <p id="password-state" class="hint"></p>
+          </div>
+          <button id="network-toggle" class="secondary" type="submit" disabled>检测中</button>
+        </form>
+        <p class="hint access-note">同一网络可直接访问；异地先连接你的 VPN。主电脑的 App 和网关需保持运行。</p>
+      </div>
+      <div id="addresses"></div>
+    </div>
+    <p id="network-feedback" class="feedback" role="status" hidden></p>
+  </section>
+
+  <details class="diagnostics">
+    <summary>连接诊断</summary>
+    <dl><div><dt>Codex App 版本</dt><dd id="version">—</dd></div><div><dt>本机网页</dt><dd><a id="local-url" href="/">—</a></dd></div></dl>
+    <p class="hint">需要 Codex App 和 Node.js 22 或以上，不需要 Codex CLI。</p>
+    <button id="connect" class="secondary small" type="button">重新检测连接</button>
+    <pre id="diagnostics">正在检测…</pre>
+  </details>
+  <footer class="project-footer"><a href="https://github.com/singularity2000/Codex2Web" target="_blank" rel="noreferrer">项目源码</a><a href="https://github.com/singularity2000/Codex2Web/blob/main/LICENSE" target="_blank" rel="noreferrer">AGPL-3.0</a></footer>
+</main>
+<dialog id="stop-dialog">
+  <h2>停止网关？</h2><p>网页和手机将断开连接，Codex App 继续运行。</p>
+  <div class="dialog-actions"><button id="stop-cancel" class="secondary" type="button">取消</button><button id="stop-confirm" class="primary" type="button">停止网关</button></div>
+</dialog>
+<script src="/dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { PROJECT_ROOT } from '../src/paths.mjs';
+
+test('launch center explains gateway loss, disables actions and recovers without replaying a launch', async () => {
+  const html = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'index.html'), 'utf8');
+  const source = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'dashboard.js'), 'utf8');
+  const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [`#${match[1]}`, {
+    hidden: false, disabled: false, value: '', textContent: '', innerHTML: '', replaceChildren() {}, append() {}, showModal() {}, close() {},
+  }]));
+  const state = { csrf: 'fixture-csrf', local: true, app: { running: false, available: true, version: 'fixture', fingerprint: 'fixture' },
+    bridge: { state: 'needs-setup', port: 9222 }, passwordConfigured: false, lan: false, networkChanging: false, port: 4237, addresses: [], diagnostics: [] };
+  let offline = false, poll;
+  const calls = [];
+  const document = { querySelector: selector => { assert.ok(elements.has(selector), selector); return elements.get(selector); },
+    querySelectorAll: () => [...elements.values()], createElement: () => ({}) };
+  const context = vm.createContext({ document, AbortSignal, location: { hostname: '127.0.0.1', reload() {} },
+    fetch: async (url, options = {}) => {
+      calls.push({ url, method: options.method || 'GET' });
+      if (offline) throw new TypeError('Failed to fetch');
+      return { ok: true, status: 200, json: async () => structuredClone(state) };
+    }, setInterval: callback => { poll = callback; return 1; }, clearInterval() {} });
+  vm.runInContext(source, context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.get('#app-action').hidden, false);
+  offline = true;
+  await elements.get('#app-action').onclick();
+  assert.equal(elements.get('#gateway-state').textContent, '网关连接中断');
+  assert.equal(elements.get('#app-state').textContent, 'App 状态待重新检测');
+  assert.equal(elements.get('#gateway-recovery').hidden, false);
+  assert.match(elements.get('#recovery-text').textContent, /启动 Codex2Web.cmd/);
+  assert.match(elements.get('#recovery-text').textContent, /不用退出 Codex App/);
+  assert.equal(elements.get('#app-action').hidden, true);
+  assert.equal(elements.get('#network-toggle').disabled, true);
+  assert.doesNotMatch(elements.get('#action-message').textContent, /Failed to fetch/);
+  await poll();
+  offline = false;
+  await poll();
+  assert.equal(elements.get('#gateway-recovery').hidden, true);
+  assert.equal(elements.get('#app-action').hidden, false);
+  assert.equal(elements.get('#app-action').disabled, false);
+  assert.equal(elements.get('#network-toggle').disabled, false);
+  assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/app/start').length, 1);
+});

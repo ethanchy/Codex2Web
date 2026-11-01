@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="280" viewBox="0 0 920 280" role="img" aria-labelledby="title desc">
+  <title id="title">Codex2Web</title>
+  <desc id="desc">复用 Windows 上的 Codex App，通过本地网关连接手机、平板和另一台电脑的浏览器。</desc>
+  <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#142520"/><stop offset="1" stop-color="#101c23"/></linearGradient></defs>
+  <rect width="920" height="280" rx="18" fill="url(#bg)"/>
+  <g font-family="Segoe UI,Microsoft YaHei,Arial,sans-serif">
+    <text x="36" y="52" font-size="34" font-weight="700" fill="#f0f6ed">Codex<tspan fill="#a9d789">2Web</tspan></text>
+    <text x="36" y="84" font-size="17" fill="#bdcdc3">复用你的桌面 App，连接其他设备的浏览器。</text>
+    <g fill="#20362e" stroke="#40594b"><rect x="36" y="115" width="250" height="100" rx="12"/><rect x="335" y="115" width="250" height="100" rx="12"/><rect x="634" y="115" width="250" height="100" rx="12"/></g>
+    <g fill="none" stroke="#afd68f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="55" y="139" width="31" height="24" rx="3"/><path d="M70 163v8m-9 0h18"/>
+      <rect x="354" y="138" width="32" height="14" rx="3"/><rect x="354" y="160" width="32" height="14" rx="3"/><path d="M379 144h1m-1 22h1"/>
+      <rect x="653" y="137" width="31" height="36" rx="4"/><path d="M660 144h17m-14 22h10"/>
+      <path d="M296 165h29m-5-5 5 5-5 5m-19-10-5 5 5 5M595 165h29m-5-5 5 5-5 5m-19-10-5 5 5 5"/>
+    </g>
+    <g font-size="22" font-weight="600" fill="#f2f7ef"><text x="104" y="153">Codex App</text><text x="404" y="153">Codex2Web</text><text x="703" y="153">浏览器</text></g>
+    <g font-size="15" fill="#bed0c1"><text x="104" y="183">Windows 主电脑</text><text x="404" y="183">本地网页网关</text><text x="703" y="183">手机 · 平板 · 电脑</text></g>
+    <g font-size="12" fill="#b8d4ac"><rect x="36" y="239" width="106" height="24" rx="12" fill="#293c30"/><text x="53" y="255">Windows 11</text><rect x="151" y="239" width="113" height="24" rx="12" fill="#293c30"/><text x="166" y="255">Node.js 22+</text><rect x="273" y="239" width="102" height="24" rx="12" fill="#293c30"/><text x="290" y="255">AGPL-3.0</text></g>
+    <text x="884" y="255" text-anchor="end" font-size="13" fill="#b9cdbd">无运行时副本 · 无 npm 依赖</text>
+  </g>
+</svg>

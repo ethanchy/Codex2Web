@@ -1,0 +1,28 @@
+# Local state, credentials, uploads and test fixtures
+/.codex2web/
+/work/
+/.cache/
+/outputs/
+/.env
+/.env.*
+!/.env.example
+node_modules/
+*.log
+*.log.old
+*.bak
+*.tmp
+
+# Generated packages and official runtime resources
+/dist/
+/release/
+/scratch/
+*.asar
+*.asar.unpacked/
+*.zip
+*.exe
+*.dmg
+
+# Local editor / OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

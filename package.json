@@ -1,0 +1,27 @@
+{
+  "name": "codex2web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local web gateway that reuses the installed Codex desktop interface.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs start",
+    "doctor": "node src/cli.mjs doctor",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node --test test/manual/browser.test.mjs",
+    "test:windows": "node --test test/manual/windows-launch.test.mjs"
+  },
+  "license": "AGPL-3.0-only",
+  "author": "singularity2000",
+  "homepage": "https://github.com/singularity2000/Codex2Web",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/singularity2000/Codex2Web.git"
+  },
+  "bugs": {
+    "url": "https://github.com/singularity2000/Codex2Web/issues"
+  }
+}
