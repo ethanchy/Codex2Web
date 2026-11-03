@@ -134,10 +134,43 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const pages = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
   client = await new CdpClient(pages.find(page => page.id === target.targetId).webSocketDebuggerUrl).connect();
   await client.command('Page.enable');
+  await until(() => client.evaluate('Boolean(window.__C2W_I18N__&&window.__C2W_THEME__)'));
+  assert.equal(await client.evaluate('window.__C2W_I18N__.language===window.__C2W_I18N__.detect(navigator.language)'), true, 'first visit detects the browser language');
+  await client.evaluate('window.__C2W_I18N__.setLanguage("zh-CN")');
   await until(() => client.evaluate('Boolean(document.querySelector("#open-workspace") && !document.querySelector("#open-workspace").hidden)'));
   await until(() => client.evaluate('document.querySelector(".brand-mark img").naturalWidth>0'));
   assert.equal(await client.evaluate('document.querySelector(".connection .actions #stop-open")!==null'), true, 'stop gateway is beside the connection action');
   assert.equal(await client.evaluate('getComputedStyle(document.querySelector("#stop-open")).backgroundColor!==getComputedStyle(document.querySelector("#connect")).backgroundColor'), true, 'stop gateway has a distinct background');
+  assert.equal(await client.evaluate('!document.querySelector("#storage-panel").open&&!document.querySelector(".diagnostics-card details")&&document.querySelector(".terminal pre").clientHeight>0&&!document.querySelector("footer")'), true, 'files are collapsed and terminal diagnostics are always visible');
+  assert.equal(await client.evaluate('document.querySelector(".project-links").getBoundingClientRect().y<document.querySelector(".connection").getBoundingClientRect().y'), true);
+  const contrasts = await client.evaluate(`(()=>{
+    const luminance=rgb=>{const parts=rgb.match(/[\\d.]+/g).slice(0,3).map(Number).map(value=>{value/=255;return value<=.04045?value/12.92:((value+.055)/1.055)**2.4});return parts[0]*.2126+parts[1]*.7152+parts[2]*.0722};
+    const results=[];for(const mode of ['light','dark'])for(const color of __C2W_THEME__.colors){__C2W_THEME__.choose(mode,color.id);const style=getComputedStyle(document.querySelector('#open-workspace')),a=luminance(style.color),b=luminance(style.backgroundColor);results.push({mode,color:color.id,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)});}return results;
+  })()`);
+  assert.equal(contrasts.length, 28);
+  for (const value of contrasts) assert.ok(value.ratio>=4.5, `${value.mode} ${value.color} text contrast ${value.ratio}`);
+  await client.evaluate('document.querySelector("#theme-colors").open=true;document.querySelector("[data-theme-color=purple]").click();document.querySelector("[data-theme-mode=dark]").click();document.querySelector("#language-toggle").click()');
+  await until(() => client.evaluate('document.documentElement.lang==="en"&&document.querySelector("#step-title").textContent==="Codex App connected"'));
+  await client.command('Page.reload');
+  await until(() => client.evaluate('window.__C2W_THEME__?.preference.mode==="dark"&&window.__C2W_THEME__?.preference.color==="purple"&&window.__C2W_I18N__?.language==="en"&&document.querySelector("#open-workspace")&&!document.querySelector("#open-workspace").hidden'));
+  assert.equal(await client.evaluate('document.documentElement.dataset.theme'), 'dark', 'saved explicit dark mode wins over system preference');
+  await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await client.evaluate('document.querySelector("[data-theme-mode=system]").click()');
+  await until(() => client.evaluate('document.documentElement.dataset.theme==="light"'));
+  await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await until(() => client.evaluate('document.documentElement.dataset.theme==="dark"'));
+  await client.evaluate('document.querySelector("[data-theme-mode=light]").click()');
+  assert.equal(await client.evaluate('document.documentElement.dataset.theme'), 'light');
+  for (const [locale, expected] of [['zh-CN','zh-CN'], ['zh-TW','en'], ['fr-FR','en']]) {
+    const override = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.removeItem('codex2web.language');Object.defineProperty(navigator,'language',{value:${JSON.stringify(locale)},configurable:true})` });
+    await client.command('Page.reload');
+    await until(() => client.evaluate(`window.__C2W_I18N__?.language===${JSON.stringify(expected)}&&document.querySelector('#language-toggle')`));
+    await client.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: override.identifier });
+  }
+  await client.evaluate('window.__C2W_I18N__.setLanguage("zh-CN");window.__C2W_THEME__.choose("system","green")');
+  await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await until(() => client.evaluate('document.querySelector("#gateway-state").textContent==="网关运行中"'));
+  await client.evaluate('document.querySelector("#storage-panel").open=true');
   await client.evaluate('document.querySelector("#stop-open").click()');
   assert.equal(await client.evaluate('document.querySelector("#stop-dialog").open'), true);
   await client.evaluate('document.querySelector("#stop-cancel").click()');
@@ -161,6 +194,10 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.querySelector("#gateway-state").textContent'), '网关运行中');
   await client.evaluate('storageStatus(true)');
   assert.equal(await client.evaluate('document.querySelector("#storage-root").textContent'), runtimeDir);
+  const protectedPath = 'D:\\测试\\绿色\\复制\\settings.json';
+  await client.evaluate(`document.querySelector('#storage-root').textContent=${JSON.stringify(protectedPath)};window.__C2W_I18N__.setLanguage('en')`);
+  assert.equal(await client.evaluate('document.querySelector("#storage-root").textContent'), protectedPath, 'language switching cannot translate real paths');
+  await client.evaluate('window.__C2W_I18N__.setLanguage("zh-CN");storageStatus(true)');
   await client.command('Page.bringToFront');
   let previewDir;
   if (process.env.CODEX2WEB_UI_PREVIEW_DIR) {
@@ -172,6 +209,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   for (const [width, height, mobile] of [[2400, 1350, false], [1920, 1080, false], [1366, 768, false], [1024, 768, false], [844, 390, true], [390, 844, true], [320, 568, true]]) {
     await client.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
     await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: width === 390 ? 'dark' : 'light' }] });
+    await client.evaluate(`window.__C2W_I18N__.setLanguage(${width === 390 ? '"en"' : '"zh-CN"'});window.__C2W_THEME__.choose('system',${width === 390 ? '"purple"' : '"green"'});document.querySelector('#storage-panel').open=false`);
     await client.evaluate('scrollTo(0,0)');
     await client.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     const layout = await client.evaluate('(()=>{const a=document.querySelector(".connection").getBoundingClientRect(),b=document.querySelector(".remote-access").getBoundingClientRect(),s=document.querySelector(".storage-card").getBoundingClientRect(),list=document.querySelector(".address-list");return {overflow:document.documentElement.scrollWidth>innerWidth,sideBySide:Math.abs(a.y-b.y)<2&&b.x>a.x,mainWidth:document.querySelector("main").getBoundingClientRect().width,connectionHeight:a.height,storageTop:s.y,remoteBottom:b.bottom,remoteLeft:b.x,storageRight:s.right,listScrolls:list.scrollHeight>list.clientHeight}})()');
@@ -184,11 +222,16 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       assert.ok(layout.storageRight < layout.remoteLeft, 'file statistics stay beside the access sidebar');
       assert.ok(layout.connectionHeight < 350, 'the connection card must not stretch to the address list height');
     }
-    const expanded = await client.evaluate('(()=>{const details=document.querySelector(".diagnostics");details.open=true;document.querySelector("#diagnostics").textContent+="\\n"+"Fixture diagnostic line\\n".repeat(30);const s=document.querySelector(".storage-card").getBoundingClientRect(),c=document.querySelector(".connection").getBoundingClientRect(),d=details.getBoundingClientRect();return {storageTop:s.y,gap:s.y-c.bottom,diagnosticsBelow:d.y>=s.bottom,overflow:document.documentElement.scrollWidth>innerWidth}})()');
-    assert.equal(expanded.storageTop, layout.storageTop, 'expanded diagnostics cannot move file statistics down');
-    assert.equal(expanded.diagnosticsBelow, true, 'expanded diagnostics use the space below files');
+    const expanded = await client.evaluate('(()=>{document.querySelector("#storage-panel").open=true;document.querySelector("#diagnostics").textContent+="\\n"+"Fixture diagnostic line\\n".repeat(30);const s=document.querySelector(".storage-card").getBoundingClientRect(),c=document.querySelector(".connection").getBoundingClientRect(),d=document.querySelector(".diagnostics-card").getBoundingClientRect();return {storageTop:s.y,gap:d.y-c.bottom,diagnosticsAbove:d.bottom<=s.y,overflow:document.documentElement.scrollWidth>innerWidth}})()');
+    assert.equal(expanded.storageTop, layout.storageTop, 'opening files does not move the terminal or file heading');
+    assert.equal(expanded.diagnosticsAbove, true, 'diagnostics appear before file statistics');
     assert.equal(expanded.overflow, false);
-    if (width > 640) assert.ok(expanded.gap<=16, 'file statistics sit directly beneath the connection action');
+    if (width > 640) assert.ok(expanded.gap<=16, 'diagnostics sit directly beneath the connection action');
+    await client.evaluate('document.querySelector("#storage-panel").open=false;document.querySelector("#theme-colors").open=true');
+    await client.evaluate('new Promise(resolve=>setTimeout(resolve,50))');
+    const popover = await client.evaluate('(()=>{const r=document.querySelector(".color-popover").getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom}})()');
+    assert.ok(popover.left>=0&&popover.right<=width&&popover.top>=0&&popover.bottom<=height, `${width}x${height} palette fits the viewport`);
+    await client.evaluate('document.querySelector("#theme-colors").open=false');
     if (previewDir && [1920, 390].includes(width)) {
       const metrics = await client.command('Page.getLayoutMetrics');
       const screenshot = await client.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true,
@@ -197,10 +240,11 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       fs.writeFileSync(file, Buffer.from(screenshot.data, 'base64'));
       console.log(`UI preview: ${file} (${fs.statSync(file).size} bytes)`);
     }
-    await client.evaluate('document.querySelector(".diagnostics").open=false;render(current)');
+    await client.evaluate('render(current)');
   }
   await client.command('Emulation.clearDeviceMetricsOverride');
   await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await client.evaluate('window.__C2W_I18N__.setLanguage("zh-CN");window.__C2W_THEME__.choose("system","green")');
   await client.evaluate('document.querySelector("#access-form").requestSubmit()');
   await until(() => client.evaluate('document.querySelector("#lan-state").textContent==="仅本机"'));
   const link = await client.evaluate('(()=>{const r=document.querySelector("#open-workspace").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');

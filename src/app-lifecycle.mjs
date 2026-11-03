@@ -13,7 +13,7 @@ export async function runningProcesses({ names = ['ChatGPT', 'Codex'], execute =
   try {
     const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $matches = @(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -in @(${filter}) -and $_.Path } | Select-Object Id,Path); ConvertTo-Json -InputObject $matches -Compress`],
-    { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    { encoding: 'utf8', windowsHide: true, timeout: 10000 });
     const values = JSON.parse(stdout.trim());
     if (!Array.isArray(values) || values.some(value => !value || !Number.isInteger(value.Id) || typeof value.Path !== 'string')) {
       throw new Error('进程列表格式无效');

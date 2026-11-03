@@ -169,7 +169,7 @@ export async function startGateway(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
       }
-      if (['/dashboard.js', '/dashboard.css', '/bridge.js', '/mobile.css'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/bridge.js', '/mobile.css'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');

@@ -5,12 +5,26 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Codex2Web · 启动中心</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/i18n.js"></script>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
 <main class="launch-center">
   <header class="project-header">
     <div class="brand"><span class="brand-mark" aria-hidden="true"><img src="/favicon.svg" alt="" width="36" height="36" onerror="this.parentElement.hidden=true"></span><div class="heading"><h1>Codex2Web <span id="gateway-version" class="version-tag">—</span></h1><p>在浏览器里，继续使用主电脑上的 Codex。</p></div></div>
+    <div class="header-tools">
+      <nav class="project-links" aria-label="项目信息"><span>任务在主电脑执行</span><a href="https://github.com/singularity2000/Codex2Web" target="_blank" rel="noreferrer">项目源码 ↗</a><a href="https://github.com/singularity2000/Codex2Web/blob/main/LICENSE" target="_blank" rel="noreferrer">AGPL-3.0 ↗</a></nav>
+      <div class="appearance-controls">
+        <div class="theme-modes" role="group" aria-label="明暗模式">
+          <button type="button" data-theme-mode="light" title="亮色" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span>亮色</span></button>
+          <button type="button" data-theme-mode="dark" title="暗色" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4a8.5 8.5 0 1 0 11.5 11.5Z"/></svg><span>暗色</span></button>
+          <button type="button" data-theme-mode="system" title="跟随系统" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>系统</span></button>
+        </div>
+        <details id="theme-colors" class="color-menu"><summary><i class="current-swatch" aria-hidden="true"></i><span id="theme-current">绿色</span><span aria-hidden="true">⌄</span></summary><div class="color-popover"><strong>主题颜色</strong><div id="theme-palette" class="theme-palette"></div><p>每种颜色搭配明暗两套，此浏览器会记住选择。</p></div></details>
+        <button id="language-toggle" class="language-button" type="button" translate="no"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg><span id="language-current">简体中文</span><span aria-hidden="true">↔</span></button>
+      </div>
+    </div>
   </header>
   <div class="dashboard-grid">
     <div class="dashboard-main">
@@ -31,21 +45,24 @@
         <div class="status-strip"><span id="gateway-state"><i class="dot good"></i>网关运行中</span><span id="app-state"><i class="dot"></i>检测 App</span><span class="small-label">主电脑需保持运行</span></div>
         <p id="action-message" class="feedback" role="status" hidden></p>
       </section>
-      <section class="card storage-card">
-        <div class="section-heading"><div><h2>文件与缓存</h2><p id="storage-summary" class="hint">正在读取主电脑的保存位置与占用。</p></div><div class="compact-actions"><button id="storage-refresh" class="secondary small" type="button">刷新统计</button><button id="cache-open" class="secondary small" type="button" disabled>清理缓存</button></div></div>
-        <div class="runtime-location"><span>运行目录</span><code id="storage-root">正在检测…</code><button id="storage-root-copy" class="text-button" type="button" hidden>复制路径</button></div>
-        <div id="storage-items" class="storage-grid"><p class="hint">读取文件信息，不会修改文件。</p></div>
-        <p id="storage-note" class="hint storage-note">仅主电脑可以清理网关缓存；浏览器缓存由各设备的浏览器管理。</p>
-        <p id="storage-feedback" class="feedback" role="status" hidden></p>
-      </section>
       <section class="card diagnostics-card">
         <div class="diagnostics-toolbar">
           <h2>连接与诊断</h2>
           <dl class="system-info"><div><dt>Codex App</dt><dd id="version">—</dd></div><div><dt>本机网页</dt><dd><a id="local-url" href="/">—</a></dd></div></dl>
           <button id="connect" class="secondary small" type="button">重新检测连接</button>
         </div>
-        <details class="diagnostics"><summary>查看连接详情</summary><pre id="diagnostics">正在检测…</pre></details>
+        <div class="terminal"><div class="terminal-heading"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Codex2Web / 连接日志</span><span class="terminal-readonly">只读</span></div><pre id="diagnostics" tabindex="0" aria-label="连接诊断日志">正在检测…</pre></div>
       </section>
+      <details id="storage-panel" class="card storage-card">
+        <summary class="storage-disclosure"><span><strong>文件与缓存</strong><span id="storage-summary" class="hint">正在读取主电脑的保存位置与占用。</span></span><span class="storage-toggle" aria-hidden="true"></span></summary>
+        <div class="storage-content">
+          <div class="compact-actions"><button id="storage-refresh" class="secondary small" type="button">刷新统计</button><button id="cache-open" class="secondary small" type="button" disabled>清理缓存</button></div>
+          <div class="runtime-location"><span>运行目录</span><code id="storage-root" translate="no">正在检测…</code><button id="storage-root-copy" class="text-button" type="button" hidden>复制路径</button></div>
+          <div id="storage-items" class="storage-grid"><p class="hint">读取文件信息，不会修改文件。</p></div>
+          <p id="storage-note" class="hint storage-note">仅主电脑可以清理网关缓存；浏览器缓存由各设备的浏览器管理。</p>
+          <p id="storage-feedback" class="feedback" role="status" hidden></p>
+        </div>
+      </details>
     </div>
     <aside class="card remote-access" aria-label="其他设备访问">
       <div class="card-title"><span>其他设备访问</span><span id="lan-state" class="badge muted">仅本机</span></div>
@@ -67,7 +84,6 @@
       <p id="network-feedback" class="feedback" role="status" hidden></p>
     </aside>
   </div>
-  <footer class="project-footer"><span>任务在主电脑执行</span><a href="https://github.com/singularity2000/Codex2Web" target="_blank" rel="noreferrer">项目源码</a><a href="https://github.com/singularity2000/Codex2Web/blob/main/LICENSE" target="_blank" rel="noreferrer">AGPL-3.0</a></footer>
 </main>
 <dialog id="stop-dialog"><h2>停止网关？</h2><p>网页和手机将断开连接，Codex App 继续运行。</p><div class="dialog-actions"><button id="stop-cancel" class="secondary" type="button">取消</button><button id="stop-confirm" class="primary" type="button">停止网关</button></div></dialog>
 <dialog id="cache-dialog">

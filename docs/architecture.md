@@ -16,6 +16,8 @@
 
 前端资源从安装包只读读取，不复制进本项目，不重打包官方 App。网关不执行官方主进程入口，实际操作交给原有 App。
 
+明暗模式、主题色和中英界面只应用于启动中心与登录页，不修改官方工作区。浏览器通过 `codex2web.appearance` 和 `codex2web.language` 两个本站存储项记住偏好。语言切换保留真实地址和路径；未知原始诊断消息不做猜测性翻译。
+
 ## 主要文件
 
 | 文件 | 职责 |
@@ -33,6 +35,9 @@
 | `src/icon.mjs` | 从本机 App 启动页提取 Logo 几何路径，供页头和标签页使用 |
 | `src/app-lifecycle.mjs` | App 状态检测和安全启动 |
 | `web/bridge.js` | 网页调用适配、MessagePort 中继和文件输入处理 |
+| `web/theme.js` | 启动中心的明暗模式、14 组配色及浏览器偏好保存 |
+| `web/i18n.js` | 启动中心中英切换、首次语言检测与路径保护 |
+| `.github/workflows/release.yml` | 跨平台检查后打包源码、校验文件并发布 Release |
 | `scripts/start.ps1` | 唯一 CMD 的后台启动入口 |
 | `scripts/independent-process.ps1` | 经 Windows WMI 创建独立隐藏进程 |
 | `scripts/run-gateway.ps1` | 工作目录、运行数据目录和启动日志 |

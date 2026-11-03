@@ -60,6 +60,8 @@ The launch center opens at `http://127.0.0.1:4237` by default. The launcher and 
 
 The first connection may require restarting the app because its web connection must be enabled at launch. The gateway never forces it to quit.
 
+Use the top-right controls to switch 简体中文 / English, light / dark / system appearance, and theme color. The first visit uses English unless the browser reports Simplified Chinese. Each browser remembers its own choices.
+
 Later, reopening the gateway is enough while the app's interface remains enabled. Use the launch center to manage the password and device access. Clicking **停止网关** (Stop gateway) leaves app tasks running.
 
 ### 4. Connect another device

@@ -104,7 +104,11 @@ function render(data) {
   if (requestedLan !== undefined && !data.networkChanging && data.lan === requestedLan) { feedback('#network-feedback', ''); requestedLan = undefined; }
   if (data.networkError) feedback('#network-feedback', data.networkError);
   const performanceInfo = (data.performance || []).map(item => `网页传输 ${item.transport} · 待处理 ${item.pending}\n最近网页等待 ${Math.round(item.lastBrowserQueueMs)} ms · 网关排队 ${Math.round(item.lastQueueMs)} ms · App 转交 ${Math.round(item.lastBridgeMs)} ms`).join('\n');
-  $('#diagnostics').textContent = `Codex2Web ${data.gatewayVersion}\nApp ${data.app.version}\n资源指纹 ${data.app.fingerprint}\n连接状态 ${data.bridge.state}\n本地调试端口 ${data.bridge.port}\n${performanceInfo}\n\n${data.diagnostics.map(item => `${new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })} ${item.message}`).join('\n')}`;
+  const terminal = $('#diagnostics');
+  const scrollTop = terminal.scrollTop || 0;
+  const t = (text, partial = true) => globalThis.__C2W_I18N__?.t(text, partial) ?? text;
+  terminal.textContent = `Codex2Web ${data.gatewayVersion}\nApp ${data.app.version}\n${t('资源指纹')} ${data.app.fingerprint}\n${t('连接状态')} ${data.bridge.state}\n${t('本地调试端口')} ${data.bridge.port}\n${t(performanceInfo)}\n\n${data.diagnostics.map(item => `${new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })} ${t(item.message, false)}`).join('\n')}`;
+  terminal.scrollTop = scrollTop;
 }
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes)) return '无法统计';
@@ -146,7 +150,7 @@ function renderStorage(data) {
     const amount = document.createElement('span'); amount.className = 'storage-size'; amount.textContent = row.size;
     heading.append(title, amount);
     const location = document.createElement('div'); location.className = 'storage-path';
-    const code = document.createElement('code'); code.textContent = row.path; location.append(code);
+    const code = document.createElement('code'); code.textContent = row.path; code.translate = row.copy === false; location.append(code);
     if (row.copy !== false) {
       const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'text-button'; copy.textContent = '复制';
       copy.onclick = () => copyPath(row.path, copy); location.append(copy);
@@ -225,10 +229,11 @@ $('#stop-confirm').onclick = async () => {
     await post('/api/shutdown'); closed = true; clearInterval(poll); clearInterval(storagePoll); $('#stop-dialog').close();
     $('#step-title').textContent = '网关已停止'; $('#state-text').textContent = 'Codex App 继续运行。双击“启动 Codex2Web.cmd”可重开网关。';
     $('#app-action').hidden = true; $('#open-workspace').hidden = true; $('#state').textContent = '已停止'; $('#gateway-state').textContent = '网关已停止';
-    for (const button of document.querySelectorAll('button')) button.disabled = true;
+    for (const button of document.querySelectorAll('.dashboard-grid button')) button.disabled = true;
   } catch (error) { $('#stop-dialog').close(); unavailable(error); }
 };
 status();
+globalThis.addEventListener?.('c2w:language-change', () => { if (current) render(current); });
 const poll = setInterval(() => status(), 2500);
 storageStatus();
 const storagePoll = setInterval(() => { if (!document.hidden && !gatewayOffline && !cacheBusy) void storageStatus(); }, 15000);
