@@ -50,13 +50,14 @@ const timer=setTimeout(()=>reject(Error('large event timeout')),10000);
 const listener=e=>{if(e.data?.type==='echo'&&e.data.text?.length===size){clearTimeout(timer);removeEventListener('message',listener);resolve(size);}};
 addEventListener('message',listener);await electronBridge.sendMessageFromView({type:'test-message',text:'X'.repeat(size)});
 });
-window.probeSerialHttp=async count=>{
+window.probeSerialHttp=async(count,lastDeliveryDelay=0)=>{
 const html=await(await fetch('/codex/index.html')).text();const cfg=JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(html)[1]);
 const id=crypto.randomUUID();const values=[];const events=new EventSource('/api/events?clientId='+cfg.clientId);
 let connected;const ready=new Promise(resolve=>{connected=resolve;});
-events.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='connected')connected();if(m.type==='port'&&m.portId===id&&m.data.sequence!==undefined)values.push(m.data.sequence);};
+let delivered;const delivery=new Promise(resolve=>{delivered=resolve;});
+events.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='connected')connected();if(m.type==='port'&&m.portId===id&&m.data.sequence!==undefined){const append=()=>{values.push(m.data.sequence);if(values.length===count)delivered();};if(m.data.sequence===count-1&&lastDeliveryDelay)setTimeout(append,lastDeliveryDelay);else append();}};
 const post=async body=>{const r=await fetch('/api/native',{method:'POST',headers:{'Content-Type':'application/json','X-C2W-CSRF':cfg.csrf},body:JSON.stringify({...body,clientId:cfg.clientId})});if(!r.ok)throw Error('legacy request failed');return r.json();};
-try{await ready;await post({operation:'connect',portId:id});const started=performance.now();for(let i=0;i<count;i++)await post({operation:'send',portId:id,data:{sequence:i}});return {values,elapsed:performance.now()-started};}
+try{await ready;await post({operation:'connect',portId:id});const started=performance.now();for(let i=0;i<count;i++)await post({operation:'send',portId:id,data:{sequence:i}});let timer;try{if(count)await Promise.race([delivery,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('HTTP acknowledged but SSE delivery timed out')),5000);})]);}finally{clearTimeout(timer);}return {values,elapsed:performance.now()-started};}
 finally{events.close();await fetch('/api/client-close',{method:'POST',headers:{'Content-Type':'application/json','X-C2W-CSRF':cfg.csrf},body:JSON.stringify({clientId:cfg.clientId})});}
 };
 document.querySelector('#send').onclick=()=>electronBridge.sendMessageFromView({type:'test-message',text:'映射消息'});
@@ -81,6 +82,11 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   }
   catch (error) { console.error('BROWSER SPAWN', error); fixture.close(); throw error; }
   let bridge, gateway, client, dashboardClient;
+  async function reloadGateway() {
+    const previous = await client.evaluate('performance.timeOrigin');
+    await client.command('Page.reload');
+    await until(() => client.evaluate(`performance.timeOrigin!==${JSON.stringify(previous)}&&document.readyState==='complete'&&Boolean(window.__C2W_I18N__&&window.__C2W_THEME__)`));
+  }
   let proxy;
   const proxySockets = new Set(), proxyTimers = new Set();
   let downstreamBytes = 0, upstreamBytes = 0;
@@ -161,7 +167,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   for (const value of contrasts) assert.ok(value.ratio>=4.5, `${value.mode} ${value.color} text contrast ${value.ratio}`);
   await client.evaluate('document.querySelector("#theme-colors").open=true;document.querySelector("[data-theme-color=purple]").click();document.querySelector("[data-theme-mode=dark]").click();document.querySelector("#language-toggle").click()');
   await until(() => client.evaluate('document.documentElement.lang==="en"&&document.querySelector("#step-title").textContent==="Codex App connected"'));
-  await client.command('Page.reload');
+  await reloadGateway();
   await until(() => client.evaluate('window.__C2W_THEME__?.preference.mode==="dark"&&window.__C2W_THEME__?.preference.color==="purple"&&window.__C2W_I18N__?.language==="en"&&document.querySelector("#open-workspace")&&!document.querySelector("#open-workspace").hidden'));
   assert.equal(await client.evaluate('document.documentElement.dataset.theme'), 'dark', 'saved explicit dark mode wins over system preference');
   await client.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
@@ -173,7 +179,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.documentElement.dataset.theme'), 'light');
   for (const [locale, expected] of [['zh-CN','zh-CN'], ['zh-TW','en'], ['fr-FR','en']]) {
     const override = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.removeItem('codex2web.language');Object.defineProperty(navigator,'language',{value:${JSON.stringify(locale)},configurable:true})` });
-    await client.command('Page.reload');
+    await reloadGateway();
     await until(() => client.evaluate(`window.__C2W_I18N__?.language===${JSON.stringify(expected)}&&document.querySelector('#language-toggle')`));
     await client.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: override.identifier });
   }
@@ -273,6 +279,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.deepEqual(startupBurst.values, Array.from({ length: 1200 }, (_, i) => i));
   const calls = await client.evaluate('window.probeCalls(1200)');
   assert.deepEqual(calls, Array.from({ length: 1200 }, (_, i) => i));
+  const lateDelivery = await client.evaluate('window.probeSerialHttp(2,50)');
+  assert.deepEqual(lateDelivery.values, [0,1], 'an HTTP dispatch acknowledgement cannot end the test before delayed SSE delivery');
   assert.equal(await client.evaluate('window.__C2W_METRICS__.peakPending<=64&&window.__C2W_METRICS__.queued===0&&!document.querySelector("#codex2web-status")'), true, 'startup requests use flow control without a disconnect notice');
   assert.equal(await client.evaluate('(()=>{const original=window.WebSocket;window.WebSocket=function WrappedSocket(){};return electronBridge.sendMessageFromView({type:"flow-probe",sequence:7}).then(value=>{window.WebSocket=original;return value})})()'), 7, 'later UI constructor instrumentation must not change the gateway connection');
   await client.evaluate('document.querySelector("#send").click()');
