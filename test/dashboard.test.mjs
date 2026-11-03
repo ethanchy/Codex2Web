@@ -9,20 +9,25 @@ test('launch center explains gateway loss, disables actions and recovers without
   const html = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'index.html'), 'utf8');
   const source = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'dashboard.js'), 'utf8');
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [`#${match[1]}`, {
-    hidden: false, disabled: false, value: '', textContent: '', innerHTML: '', replaceChildren() {}, append() {}, showModal() {}, close() {},
+    hidden: false, disabled: false, checked: false, value: '', textContent: '', innerHTML: '', children: [], replaceChildren() { this.children = []; }, append(...items) { this.children.push(...items); }, showModal() {}, close() {},
   }]));
-  const state = { csrf: 'fixture-csrf', local: true, app: { running: false, available: true, version: 'fixture', fingerprint: 'fixture' },
+  const state = { csrf: 'fixture-csrf', gatewayVersion: 'fixture-gateway', local: true, app: { running: false, available: true, version: 'fixture', fingerprint: 'fixture' },
     bridge: { state: 'needs-setup', port: 9222 }, passwordConfigured: false, lan: false, networkChanging: false, port: 4237, addresses: [], diagnostics: [] };
   let offline = false, poll;
+  const storage = { local: true, scannedAt: '2026-11-03T00:00:00Z',
+    runtime: { path: 'D:\\fixture', bytes: 10, errors: 0, skippedLinks: 0, attachmentsPath: 'D:\\fixture\\attachments', logs: { bytes: 0, files: 0, paths: [] }, uploads: { bytes: 0, files: 0 }, other: { files: 0 } },
+    source: { path: 'D:\\fixture\\app.asar', bytes: 100, interfaceBytes: 50, interfaceFiles: 1 }, web: { path: 'D:\\fixture\\web', bytes: 40 },
+    settings: { path: 'D:\\fixture\\settings.json', bytes: 0, exists: false }, metadata: { path: 'D:\\fixture\\gateway.json', bytes: 10, exists: true }, memory: { bytes: 20, entries: 1, limit: 64 * 1024 * 1024, processBytes: 1024 } };
   const calls = [];
   const document = { querySelector: selector => { assert.ok(elements.has(selector), selector); return elements.get(selector); },
-    querySelectorAll: () => [...elements.values()], createElement: () => ({}) };
+    querySelectorAll: () => [...elements.values()], createElement: () => ({ children: [], append(...items) { this.children.push(...items); } }) };
   const context = vm.createContext({ document, AbortSignal, location: { hostname: '127.0.0.1', reload() {} },
     fetch: async (url, options = {}) => {
       calls.push({ url, method: options.method || 'GET' });
       if (offline) throw new TypeError('Failed to fetch');
-      return { ok: true, status: 200, json: async () => structuredClone(state) };
-    }, setInterval: callback => { poll = callback; return 1; }, clearInterval() {} });
+      const result = url.startsWith('/api/storage') ? storage : url === '/api/cache/clear' ? { ok: true, clearedBytes: 20, browserRequested: false } : state;
+      return { ok: true, status: 200, json: async () => structuredClone(result) };
+    }, setInterval: (callback, interval) => { if (interval === 2500) poll = callback; return interval; }, clearInterval() {} });
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements.get('#app-action').hidden, false);
@@ -35,6 +40,7 @@ test('launch center explains gateway loss, disables actions and recovers without
   assert.match(elements.get('#recovery-text').textContent, /不用退出 Codex App/);
   assert.equal(elements.get('#app-action').hidden, true);
   assert.equal(elements.get('#network-toggle').disabled, true);
+  assert.equal(elements.get('#network-consent').disabled, true);
   assert.doesNotMatch(elements.get('#action-message').textContent, /Failed to fetch/);
   await poll();
   offline = false;
@@ -43,5 +49,11 @@ test('launch center explains gateway loss, disables actions and recovers without
   assert.equal(elements.get('#app-action').hidden, false);
   assert.equal(elements.get('#app-action').disabled, false);
   assert.equal(elements.get('#network-toggle').disabled, false);
+  assert.equal(elements.get('#network-consent').disabled, false);
   assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/app/start').length, 1);
+  assert.equal(elements.get('#storage-items').children.length, 8);
+  assert.match(elements.get('#storage-root').textContent, /fixture/);
+  await elements.get('#cache-confirm').onclick();
+  assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/cache/clear').length, 1);
+  assert.match(elements.get('#storage-feedback').textContent, /已释放 20 B/);
 });

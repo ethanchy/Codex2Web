@@ -48,6 +48,22 @@ export class AsarReader {
     return data;
   }
 
+  async readAsync(name) {
+    const entry = this.entry(name);
+    if (!entry || entry.files) throw new Error(`ASAR file missing: ${name}`);
+    if (entry.link) return this.readAsync(entry.link);
+    if (entry.unpacked) return fs.promises.readFile(path.join(`${this.file}.unpacked`, name));
+    const data = Buffer.alloc(entry.size);
+    let offset = 0;
+    while (offset < data.length) {
+      const bytes = await new Promise((resolve, reject) => fs.read(this.fd, data, offset, data.length - offset,
+        this.dataOffset + Number(entry.offset) + offset, (error, read) => error ? reject(error) : resolve(read)));
+      if (!bytes) throw new Error(`ASAR resource truncated: ${name}`);
+      offset += bytes;
+    }
+    return data;
+  }
+
   json(name) { return JSON.parse(this.read(name).toString('utf8')); }
   close() { fs.closeSync(this.fd); }
   headerHash() { return crypto.createHash('sha256').update(this.headerString).digest('hex'); }

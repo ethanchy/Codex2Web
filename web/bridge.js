@@ -1,6 +1,7 @@
 (() => {
   const cfg = window.__C2W_CONFIG__;
   if (!cfg) return;
+  const NativeSocket = window.WebSocket;
   const listeners = new Map();
   const ports = new Map();
   const filePaths = new WeakMap();
@@ -34,10 +35,70 @@
     return value;
   };
   const snapshot = decoder(cfg.snapshot);
+  const getterValues = snapshot.getterValues || {};
   Object.assign(shared, snapshot.shared || {});
   if (!crypto.randomUUID) crypto.randomUUID = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
   let readyResolve;
   const ready = new Promise(resolve => { readyResolve = resolve; });
+  const pending = new Map();
+  const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0 };
+  Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
+  let socket, events, socketTimer, incoming = Promise.resolve(), requestId = 0;
+  let outgoingBytes = 0;
+  const socketQueue = [];
+  const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
+  let sending = false, drainTimer, socketFailure;
+  let socketEstablished = false, pageClosed = false;
+
+  function queueMetrics() {
+    metrics.pending = pending.size; metrics.queued = socketQueue.length;
+    metrics.peakPending = Math.max(metrics.peakPending, pending.size);
+  }
+  function scheduleSocket() {
+    if (sending || drainTimer || pageClosed || !connected || !socketQueue.length || pending.size >= maxPending) return;
+    if (socket.bufferedAmount > 4 * 1024 * 1024) {
+      drainTimer = setTimeout(() => { drainTimer = null; scheduleSocket(); }, 8);
+    } else void drainSocket();
+  }
+  async function drainSocket() {
+    sending = true;
+    try {
+      while (socketQueue.length && connected && !pageClosed && pending.size < maxPending && socket.bufferedAmount <= 4 * 1024 * 1024) {
+        const item = socketQueue.shift();
+        pending.set(item.id, item); queueMetrics();
+        try {
+          if (socket.readyState !== NativeSocket.OPEN) throw new Error('实时连接已断开，请重新连接。');
+          metrics.lastQueueMs = performance.now() - item.queued;
+          const text = JSON.stringify({ ...item.body, id: item.id, queuedMs: metrics.lastQueueMs });
+          let payload = text;
+          if (item.bytes >= 8192 && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
+            const zipped = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+            if (zipped.byteLength < item.bytes) payload = zipped;
+          }
+          if (pageClosed || !connected || !pending.has(item.id) || socket.readyState !== NativeSocket.OPEN) throw new Error('连接已断开，操作结果未确认');
+          clearTimeout(item.timer);
+          item.started = performance.now();
+          item.timer = setTimeout(() => { failSocket('操作结果未确认，未自动重发。请检查主电脑的当前聊天。'); socket.close(); }, 30000);
+          item.body = null;
+          socket.send(payload);
+        } catch (error) { failSocket(error.message); socket.close(); }
+        finally { outgoingBytes = Math.max(0, outgoingBytes - item.bytes); }
+      }
+    } finally { sending = false; scheduleSocket(); }
+  }
+  function enqueueSocket(body, queued) {
+    if (socketFailure || socket.readyState !== NativeSocket.OPEN) return Promise.reject(new Error(socketFailure || '实时连接已断开，请重新连接。'));
+    const bytes = new Blob([JSON.stringify(body)]).size;
+    if (socketQueue.length >= maxQueue || outgoingBytes + bytes > maxBytes) {
+      failSocket('发送数据积压，请检查网络后重新连接。'); socket.close();
+      return Promise.reject(new Error(socketFailure));
+    }
+    return new Promise((resolve, reject) => {
+      const item = { id: ++requestId, body, bytes, queued, resolve, reject,
+        timer: setTimeout(() => { failSocket('发送等待超时，请检查网络后重新连接。未确认的操作不会自动重发。'); socket.close(); }, 60000) };
+      socketQueue.push(item); outgoingBytes += bytes; queueMetrics(); scheduleSocket();
+    });
+  }
 
   function showNotice(message, reconnect = false) {
     const render = () => {
@@ -50,15 +111,32 @@
     document.body ? render() : document.addEventListener('DOMContentLoaded', render, { once: true });
   }
   async function request(body, waitForConnection = true) {
+    const queued = performance.now();
+    if (pageClosed) throw new Error('网页已关闭，操作未发送');
     if (waitForConnection && !connected) await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error('网页连接尚未就绪')), 10000))]);
     if (waitForConnection && !connected) throw new Error('连接已断开，未发送操作');
-    const response = await fetch('/api/native', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ ...body, clientId: cfg.clientId }) });
+    metrics.lastQueueMs = performance.now() - queued; metrics.requests++;
+    if (metrics.transport === 'websocket') {
+      return enqueueSocket(body, queued);
+    }
+    const started = performance.now();
+    let payload = JSON.stringify({ ...body, clientId: cfg.clientId, queuedMs: metrics.lastQueueMs });
+    const headers = { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf };
+    if (payload.length >= 8192 && typeof CompressionStream === 'function') {
+      const zipped = await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+      if (zipped.byteLength < new Blob([payload]).size) { payload = zipped; headers['Content-Encoding'] = 'gzip'; }
+    }
+    if (pageClosed || waitForConnection && !connected) throw new Error('连接已断开，未发送操作');
+    const response = await fetch('/api/native', { method: 'POST', signal: AbortSignal.timeout(30000), headers, body: payload });
     const result = await response.json();
+    metrics.lastRttMs = performance.now() - started;
     if (!response.ok) { showNotice(result.error || '操作结果未确认，请检查当前聊天。', true); throw new Error(result.error); }
     return decoder(result.result);
   }
   const call = (method, args) => request({ operation: 'call', method, args: encoder(args) });
   function syncCall(method, args) {
+    if (!args.length && Object.hasOwn(getterValues, method)) return getterValues[method];
+    metrics.syncFallbacks++;
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/native', false);
     xhr.setRequestHeader('Content-Type', 'application/json'); xhr.setRequestHeader('X-C2W-CSRF', cfg.csrf);
@@ -68,15 +146,54 @@
     return decoder(result.result);
   }
   function relay(port, id, nativeReady = Promise.resolve()) {
-    const entry = { port, queue: nativeReady };
+    const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
+    const failed = error => { if (!ports.has(id)) return; clearTimeout(entry.timer); entry.batch = []; entry.bytes = 0; showNotice(error.message, true); port.close(); ports.delete(id); };
+    async function flush() {
+      entry.timer = null;
+      if (entry.flushing || !entry.batch.length || pageClosed) return;
+      entry.flushing = true;
+      try {
+        if (!connected) await ready;
+        if (metrics.transport !== 'websocket') await nativeReady;
+        while (entry.batch.length && !pageClosed && ports.has(id)) {
+          const values = [];
+          let bytes = 0;
+          do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
+          while (entry.batch.length && values.length < 64 && bytes < 256 * 1024);
+          const result = request({ operation: 'send-batch', portId: id, data: values });
+          if (metrics.transport === 'websocket') void result.catch(failed);
+          else await result;
+        }
+      } catch (error) { failed(error); }
+      finally { entry.flushing = false; }
+    }
     port.addEventListener('message', event => {
-      entry.queue = entry.queue.then(() => request({ operation: 'send', portId: id, data: encoder(event.data) }))
-        .catch(error => { showNotice(error.message, true); port.close(); ports.delete(id); });
+      const data = encoder(event.data);
+      // Wait for the transport, not each remote acknowledgement. The connect
+      // request is enqueued before these sends; the gateway orders native ports.
+      entry.queue = entry.queue.then(async () => {
+        if (pageClosed || !ports.has(id)) return;
+        if (!connected) await Promise.race([ready, nativeReady]);
+        if (pageClosed || !ports.has(id)) return;
+        const bytes = new Blob([JSON.stringify(data)]).size;
+        entry.bytes += bytes;
+        if (entry.bytes > maxBytes || entry.batch.length >= maxQueue) throw new Error('消息积压，请检查网络后重新连接。');
+        entry.batch.push({ data, bytes });
+        if (!entry.flushing && !entry.timer) entry.timer = setTimeout(() => void flush(), metrics.transport === 'websocket' ? 0 : 4);
+      }).catch(failed);
     });
     port.start();
   }
   function receive(message) {
+    if (message.type === 'result') {
+      const item = pending.get(message.id); if (!item) return;
+      pending.delete(message.id); clearTimeout(item.timer); metrics.lastRttMs = performance.now() - item.started; queueMetrics();
+      scheduleSocket();
+      if (message.error) { showNotice(message.error, true); item.reject(new Error(message.error)); }
+      else item.resolve(decoder(message.result));
+      return;
+    }
     if (message.type === 'connected') { connected = true; firstConnection = false; readyResolve(); return; }
     if (message.type === 'reset') { connected = false; showNotice('连接已更新。重新连接后读取 App 的当前状态，未确认的操作不会自动重发。', true); return; }
     const transferred = (message.ports || []).map(id => { const { port1, port2 } = new MessageChannel(); relay(port2, id); return port1; });
@@ -94,19 +211,65 @@
     }
     for (const fn of listeners.get(message.channel) || []) fn({}, ...args);
   }
-  const events = new EventSource(`/api/events?clientId=${encodeURIComponent(cfg.clientId)}`);
+  function failSocket(message) {
+    connected = false;
+    clearTimeout(drainTimer); drainTimer = null;
+    for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error(message)); }
+    pending.clear();
+    for (const item of socketQueue.splice(0)) { clearTimeout(item.timer); outgoingBytes = Math.max(0, outgoingBytes - item.bytes); item.reject(new Error(message)); }
+    queueMetrics();
+    if (!socketFailure && !pageClosed) showNotice(message, true);
+    socketFailure ||= message;
+  }
+  function useHttp() {
+    if (events || pageClosed || socketEstablished) return;
+    metrics.transport = 'http'; clearTimeout(socketTimer);
+    events = new EventSource(`/api/events?clientId=${encodeURIComponent(cfg.clientId)}`);
+    events.onmessage = event => { try { receive(JSON.parse(event.data)); } catch (error) { showNotice(error.message, true); } };
+    events.onerror = () => { connected = false; if (!firstConnection) showNotice('网络连接已断开，Codex App 中的任务继续由 App 管理。', true); };
+  }
+  function useSocket() {
+    if (typeof NativeSocket !== 'function') { useHttp(); return; }
+    const url = new URL('/api/socket', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('clientId', cfg.clientId);
+    if (typeof DecompressionStream === 'function') url.searchParams.set('compression', 'gzip');
+    try { socket = new NativeSocket(url, `c2w-v1.${cfg.csrf}`); }
+    catch { useHttp(); return; }
+    socket.binaryType = 'arraybuffer';
+    socketTimer = setTimeout(() => { if (!socketEstablished) { socket.close(); useHttp(); } }, 4000);
+    socket.onmessage = event => {
+      incoming = incoming.then(async () => {
+        if (pageClosed || events) return;
+        const text = typeof event.data === 'string' ? event.data :
+          await new Response(new Blob([event.data]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+        const data = JSON.parse(text);
+        for (const message of Array.isArray(data) ? data : [data]) {
+          if (message.type === 'connected') { clearTimeout(socketTimer); socketEstablished = true; metrics.transport = 'websocket'; }
+          receive(message);
+        }
+      }).catch(error => { failSocket(error.message); socket.close(); });
+    };
+    socket.onerror = () => { if (!socketEstablished) useHttp(); };
+    socket.onclose = () => {
+      clearTimeout(socketTimer);
+      if (!socketEstablished) useHttp();
+      else failSocket('实时连接已断开，未确认的操作不会自动重发。请重新连接。');
+    };
+  }
+  useSocket();
   window.addEventListener('pagehide', () => {
-    events.close();
+    pageClosed = true; clearTimeout(socketTimer); events?.close(); socket?.close();
+    failSocket('网页已关闭');
+    for (const entry of ports.values()) { clearTimeout(entry.timer); entry.batch = []; entry.port.close(); }
+    ports.clear();
     void fetch('/api/client-close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ clientId: cfg.clientId }) }).catch(() => {});
   });
-  events.onmessage = event => { try { receive(JSON.parse(event.data)); } catch (error) { showNotice(error.message, true); } };
-  events.onerror = () => { connected = false; if (!firstConnection) showNotice('网络连接已断开，Codex App 中的任务继续由 App 管理。', true); };
   window.addEventListener('message', event => {
     if (event.source !== window || event.data?.type !== 'connect-app-host') return;
     const port = event.data.port || event.ports[0]; if (!port) return;
     const id = crypto.randomUUID();
-    // Register immediately: native startup messages can arrive over SSE before
-    // the connect HTTP response. Outgoing messages still wait for nativeReady.
+    // Register before native startup messages arrive. HTTP waits for its connect
+    // acknowledgement; WebSocket sends rely on the gateway's per-port order.
     const nativeReady = request({ operation: 'connect', portId: id });
     relay(port, id, nativeReady);
     nativeReady.catch(error => { port.close(); ports.delete(id); showNotice(error.message, true); });

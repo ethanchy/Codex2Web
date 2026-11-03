@@ -56,19 +56,26 @@ The launch center opens at `http://127.0.0.1:4237` by default. The launcher and 
 | --- | --- |
 | App is not running | Click **启动并连接** (Start and connect); the gateway opens your installed app |
 | App is running without the web connection enabled | Wait for tasks to finish, save your work, and fully quit the app. Keep the web page open, then click **启动并连接** |
-| App is connected | Click **打开工作区** (Open workspace), then choose an existing chat in the sidebar |
+| App is connected | Click **打开工作区** (Open workspace) to open a new tab, then choose an existing chat; the launch center stays open |
 
-**You can start the gateway while the app is already running.** The first connection may require restarting the app because its local interface must be enabled at launch. The gateway never forces it to quit.
+The first connection may require restarting the app because its web connection must be enabled at launch. The gateway never forces it to quit.
 
-Later, reopening the gateway is enough while the app's interface remains enabled. Clicking **停止网关** (Stop gateway) does not stop tasks in the app.
+Later, reopening the gateway is enough while the app's interface remains enabled. Use the launch center to manage the password and device access. Clicking **停止网关** (Stop gateway) leaves app tasks running.
 
 ### 4. Connect another device
 
-1. On the host launch center, find **其他设备访问** (Other device access) and set a password of at least 10 characters.
-2. Click **设置密码并开启** (Set password and enable), or **开启设备访问** if a password is already configured.
-3. Open one of the displayed host addresses in the other device's browser and enter the password.
+Access is local-only by default. To connect a phone, tablet, or another PC:
 
-Use the same network for direct access, or connect your VPN first when elsewhere. If Windows Firewall blocks access, configure it for your own network; the project does not change firewall rules automatically.
+1. On the **host PC**, find **其他设备访问** (Other device access) in the launch center and set a password of at least 10 characters.
+2. Check the network-access authorization, then click **设置密码并开启** (Set password and enable). With an existing password, leave the field empty and click **开启设备访问**.
+3. On the same network, choose a displayed Wi-Fi / Ethernet address. When elsewhere, connect both devices to your VPN and choose the VPN address.
+4. Open that address in the other device's browser and enter the password. Do not use that device's own `127.0.0.1`.
+
+Addresses update automatically, including `100.*` VPN addresses and usable IPv6 addresses; connecting a VPN later requires no gateway restart. The password and sharing state are saved. Click **关闭设备访问** (Disable device access) to stop sharing. To change the password, disable sharing, enter a new password, and authorize access again.
+
+Remote speed depends on the host upload and VPN path. The official Codex UI stays unchanged.
+
+If access fails, check both devices' network / VPN and the host firewall; the project does not change firewall rules. If the gateway disconnects, reopen the launcher on the host and click **重新检测** (Check again). See **连接与诊断** (Connection diagnostics) for further clues.
 
 **Do not expose the gateway or the app's debugging port directly to the public internet.** The gateway uses HTTP by default; remote access should use a trusted VPN. Reverse proxies require additional authentication design; there is no one-click proxy setup.
 
@@ -86,7 +93,7 @@ The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) a
 
 Sources: [codex-web architecture](https://github.com/0xcaff/codex-web/blob/main/ARCHITECTURE.md), [upgrade process](https://github.com/0xcaff/codex-web/blob/main/UPGRADING.md), and [OpenCodex runtime design](https://github.com/RyensX/OpenCodex/blob/main/docs/OFFICIAL_RUNTIME_OPTIMIZATION.md).
 
-Codex2Web prioritizes **fewer dependencies, fewer copies, and a direct connection to the existing app**. “Lightweight” describes the added gateway code and runtime files: the original app and Node.js are still required, and browser caches, uploads, and the running gateway still use resources. No unmeasured speed or memory advantage is claimed.
+Codex2Web prioritizes **fewer dependencies, fewer copies, and a direct connection to the existing app**. “Lightweight” describes the gateway's own code and runtime files: the original app and Node.js are still required, and browser caches, uploads, and the running gateway still use resources. No unmeasured speed or memory advantage is claimed.
 
 ## How it works and compatibility
 
@@ -107,9 +114,24 @@ See [compatibility notes](docs/compatibility.md) for technical details (Chinese)
 
 </details>
 
-## Local data and development
+## Files and cache cleanup
 
-Runtime data lives under the Git-ignored `.codex2web/`: access settings and password hash, diagnostics, and browser uploads in `attachments/`. The access password is not stored in plaintext. Keep runtime directories, logs, and attachments private.
+The launch center's **文件与缓存** (Files and cache) shows locations, sizes, and buttons to copy paths. The runtime directory defaults to `.codex2web/` inside the repository; the page shows the host's actual paths.
+
+| Content | Location and purpose |
+| --- | --- |
+| Official interface resources | Read from the installed Codex `app.asar`; no full runtime copy |
+| Access settings | `settings.json`: sharing settings and password hash, never the plaintext password |
+| Runtime information and logs | `gateway.json`, `gateway.log`, `stdout.log`, etc.: gateway state and connection records |
+| Browser uploads | `attachments/`: files that chats may still be using |
+| Gateway resource cache | Host memory; released when the gateway stops, not written to disk |
+| Browser download cache | Managed by the current device's browser; web pages cannot read its exact directory or size |
+
+Click **清理缓存** (Clear cache) to release gateway resource cache. You can also request that the current browser clear this site's download cache, if supported. Access settings, uploads, and original Codex files are preserved. Clear other devices' browser caches in their respective browsers; resources are cached again as needed.
+
+Keep runtime directories, logs, and attachments private. The original sign-in and chat history remain managed by the Codex app; the gateway does not save another copy.
+
+## Development and feedback
 
 The repository does not include official app packages, your sign-in details, or chat history.
 

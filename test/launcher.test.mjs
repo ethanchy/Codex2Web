@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { AppLifecycle, runningProcesses } from '../src/app-lifecycle.mjs';
 import { Auth } from '../src/auth.mjs';
@@ -93,8 +94,10 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>' });
   const settingsFile = path.join(dir, 'settings.json');
   let starts = 0;
+  let interfaces = { ethernet: [{ address: '192.168.1.20', internal: false }] };
   const options = {
     port: 0, settingsFile, metadataFile: path.join(dir, 'gateway.json'), app: { asarPath, version: 'fixture', fingerprint: 'fixture' },
+    networkInterfaces: () => interfaces,
     lifecycle: { status: async () => ({ available: true, running: true }), start: async () => { starts++; return { state: 'needs-close' }; } },
   };
   let gateway = await startGateway({ ...options, bridge: new MockBridge() });
@@ -116,6 +119,15 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   let session = await owner();
   const post = (url, body, credentials = session) => fetch(`${gateway.address}${url}`, { method: 'POST', headers: { cookie: credentials.cookie, 'X-C2W-CSRF': credentials.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const status = async () => (await fetch(`${gateway.address}/api/status`, { headers: { cookie: session.cookie } })).json();
+  const withHost = (host, pathname = '/api/health', headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(`${gateway.address}${pathname}`, { headers: { Host: `${host}:${gateway.server.address().port}`, ...headers } }, res => {
+      res.resume(); res.once('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+  });
+  const packageVersion = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version;
+  assert.equal((await status()).gatewayVersion, packageVersion);
+  assert.equal((await (await fetch(`${gateway.address}/api/health`)).json()).version, packageVersion);
   assert.equal((await status()).app.running, true);
   assert.equal((await (await post('/api/app/start', {})).json()).state, 'needs-close');
   assert.equal(starts, 1);
@@ -125,9 +137,29 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   assert.equal((await post('/api/network', { enabled: true }, remoteCredentials)).status, 403);
   assert.equal((await post('/api/network', { enabled: true })).status, 400);
   assert.equal((await post('/api/password', { password: 'fixture-only-password' })).status, 200);
-  assert.equal((await post('/api/network', { enabled: true })).status, 202);
+  assert.equal((await post('/api/network', { enabled: true })).status, 400);
+  assert.equal((await post('/api/network', { enabled: true, authorized: 'true' })).status, 400);
+  assert.equal((await status()).lan, false);
+  assert.equal((await post('/api/network', { enabled: true, authorized: true }, remoteCredentials)).status, 403);
+  assert.equal((await post('/api/network', { enabled: true, authorized: true })).status, 202);
   await until(async () => (await status()).lan === true);
+  assert.equal(gateway.server.address().address, '::');
+  const ipv6Address = `http://[::1]:${gateway.server.address().port}`;
+  assert.equal((await fetch(`${ipv6Address}/api/health`)).status, 200);
+  assert.equal((await fetch(`${ipv6Address}/api/status`)).status, 401);
   assert.equal(new Auth(settingsFile).settings.network.lan, true);
+  assert.equal(await withHost('100.101.102.103'), 403);
+  interfaces.vpn = [{ address: '100.101.102.103', internal: false }, { address: 'fd00::7', internal: false }];
+  assert.ok((await status()).addresses.includes(`http://100.101.102.103:${gateway.server.address().port}`));
+  assert.ok((await status()).addresses.includes(`http://[fd00::7]:${gateway.server.address().port}`));
+  assert.equal(await withHost('100.101.102.103'), 200);
+  assert.equal(await withHost('[fd00::7]'), 200);
+  assert.equal(await withHost('100.101.102.103', '/api/status'), 401);
+  assert.equal(await withHost('malicious.example'), 403);
+  assert.equal(await withHost('100.101.102.103', '/api/status', { cookie: session.cookie, Origin: 'http://malicious.example' }), 403);
+  delete interfaces.vpn;
+  assert.equal(await withHost('100.101.102.103'), 403);
+  assert.equal((await status()).addresses.some(address => address.includes('100.101.102.103')), false);
   await gateway.stop();
   gateway = await startGateway({ ...options, bridge: new MockBridge() });
   session = await owner();
@@ -135,4 +167,12 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   assert.equal((await post('/api/network', { enabled: false })).status, 202);
   await until(async () => (await status()).lan === false);
   assert.equal(new Auth(settingsFile).settings.network.lan, false);
+  assert.equal(gateway.server.address().address, '127.0.0.1');
+  await assert.rejects(fetch(`http://[::1]:${gateway.server.address().port}/api/health`));
+  await gateway.stop();
+  fs.writeFileSync(settingsFile, JSON.stringify({ network: { lan: true } }));
+  gateway = await startGateway({ ...options, lan: true, bridge: new MockBridge() });
+  session = await owner();
+  assert.equal((await status()).lan, false, 'saved sharing or --lan cannot expose the gateway without a password');
+  assert.equal(gateway.server.address().address, '127.0.0.1');
 });

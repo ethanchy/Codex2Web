@@ -15,12 +15,14 @@ function temporary(t) {
   t.after(() => { if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup'); fs.rmSync(dir, { recursive: true, force: true }); });
   return dir;
 }
-test('ASAR reader preserves official resource bytes and rejects traversal', t => {
+test('ASAR reader preserves official resource bytes and rejects traversal', async t => {
   const file = path.join(temporary(t), 'fixture.asar');
   const bytes = Buffer.from([0, 255, 39, 128]);
   writeAsar(file, { 'package.json': '{"version":"test"}', 'webview/assets/a.bin': bytes });
   const reader = new AsarReader(file);
   assert.deepEqual(reader.read('webview/assets/a.bin'), bytes);
+  assert.deepEqual(await reader.readAsync('webview/assets/a.bin'), bytes);
+  await assert.rejects(reader.readAsync('../package.json'), /Unsafe/);
   assert.equal(reader.json('package.json').version, 'test');
   assert.throws(() => reader.read('../package.json'), /Unsafe/);
   assert.throws(() => reader.read('webview/../../package.json'), /Unsafe/);

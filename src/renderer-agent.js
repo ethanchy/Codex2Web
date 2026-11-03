@@ -10,6 +10,11 @@
     const fn = bridge[name];
     return fn.constructor.name !== 'AsyncFunction' && !/ipcRenderer\.invoke\(/.test(Function.prototype.toString.call(fn));
   });
+  // Only installation/process facts: never guess that arbitrary get*/is*
+  // functions, permissions, feature flags or live counters are cacheable.
+  const staticGetters = ['getPlatform', 'getPlatformName', 'getOperatingSystem', 'getAppVersion',
+    'getElectronVersion', 'getNodeVersion', 'getDesktopUserAgent', 'getBuildFlavor', 'getAppSessionId',
+    'isWindows', 'isMac', 'isLinux', 'isIntelMacBuild', 'isPackaged'];
   const ports = new Map();
   const gitRequests = new Map();
   const shared = {};
@@ -99,6 +104,14 @@
       entry.port.postMessage(decode(data));
       return true;
     },
+    sendBatch(clientId, portId, values) {
+      const entry = ports.get(portId);
+      if (!entry || entry.clientId !== clientId) throw new Error('MessagePort 已断开');
+      if (!Array.isArray(values) || !values.length || values.length > 64) throw new Error('Invalid message batch');
+      // One local bridge invocation, preserving every message and its order.
+      for (const value of values) entry.port.postMessage(decode(value));
+      return true;
+    },
     closePort(clientId, portId) {
       const entry = ports.get(portId);
       if (entry?.clientId === clientId) { entry.port.close(); ports.delete(portId); }
@@ -107,9 +120,18 @@
     bootstrap() {
       const read = (name, fallback) => { try { return bridge[name]?.() ?? fallback; } catch { return fallback; } };
       const sentry = read('getSentryInitOptions', {});
+      const getterValues = {};
+      for (const name of staticGetters) {
+        if (!synchronousGetters.includes(name) || bridge[name].length !== 0) continue;
+        try {
+          const value = bridge[name]();
+          if (!value?.then) getterValues[name] = value;
+          else Promise.resolve(value).catch(() => {});
+        } catch { /* Preserve the native fallback for getters that throw. */ }
+      }
       return encode({
         version: sentry.appVersion || /Codex Desktop\/([^ ]+)/.exec(read('getDesktopUserAgent', ''))?.[1],
-        methods: [...nativeMethods], synchronousGetters, sentry, flavor: read('getBuildFlavor', 'prod'),
+        methods: [...nativeMethods], synchronousGetters, getterValues, sentry, flavor: read('getBuildFlavor', 'prod'),
         theme: read('getSystemThemeVariant', 'light'), sidebar: read('getInitialSidebarBootstrap', null),
         sessionId: read('getAppSessionId', ''), shared,
       });
