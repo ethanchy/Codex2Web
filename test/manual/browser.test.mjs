@@ -63,16 +63,22 @@ document.querySelector('#send').onclick=()=>electronBridge.sendMessageFromView({
 addEventListener('message',e=>{if(e.data?.type==='echo')document.querySelector('#output').textContent=e.data.text;});
 </script></body></html>`;
 
-test('direct App attachment, mapped browser input, native Git ports and connection cleanup', { timeout: 90000 }, async t => {
-  const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync);
+test('direct App attachment, mapped browser input, native Git ports and connection cleanup', { timeout: 120000 }, async t => {
+  const candidates = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
+  // Hosted Windows images can be updating Chrome on first launch. Prefer their
+  // installed system browser in CI; do not install or use a user's profile.
+  const chrome = (process.env.CI ? candidates.toReversed() : candidates).find(fs.existsSync);
   if (!chrome) { t.skip('No installed browser for protocol conformance test'); return; }
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'integration-'));
   const fixture = http.createServer((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(desktopHtml); });
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
   const debugPort = await availablePort();
-  let browser;
-  try { browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(dir, 'profile')}`, `http://127.0.0.1:${fixture.address().port}/fixture-app`], { windowsHide: true, stdio: 'ignore' }); }
+  let browser, browserOutput = '';
+  try {
+    browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(dir, 'profile')}`, `http://127.0.0.1:${fixture.address().port}/fixture-app`], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    browser.stderr.on('data', data => { browserOutput = (browserOutput + data.toString()).slice(-4096); });
+  }
   catch (error) { console.error('BROWSER SPAWN', error); fixture.close(); throw error; }
   let bridge, gateway, client, dashboardClient;
   let proxy;
@@ -92,7 +98,11 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   });
   try {
-  await until(async () => (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).ok);
+  try {
+    await until(async () => (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(1000) })).ok, 45000);
+  } catch (error) {
+    throw new Error(`Isolated browser debugger did not start within 45 seconds: ${path.basename(chrome)}, exit=${browser.exitCode}; ${browserOutput || 'no browser stderr'}`, { cause: error });
+  }
   bridge = new DesktopBridge({ port: debugPort, targetFilter: target => target.url?.includes('/fixture-app') });
   await until(async () => { await bridge.connect(); return bridge.state === 'ready'; });
   assert.equal(bridge.snapshot.version, 'fixture-1');
