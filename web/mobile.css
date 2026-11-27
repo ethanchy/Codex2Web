@@ -22,6 +22,36 @@ body {
   cursor: pointer;
 }
 
+#codex2web-attachment-menu {
+  position: fixed;
+  z-index: 2147483645;
+  display: grid;
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid #8885;
+  border-radius: 10px;
+  background: #fbfbfb;
+  color: #202020;
+  box-shadow: 0 8px 28px #0003;
+  font: 14px/1.4 system-ui;
+}
+
+#codex2web-attachment-menu button {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 9px 11px;
+  text-align: start;
+  cursor: pointer;
+}
+
+#codex2web-attachment-menu button:hover,
+#codex2web-attachment-menu button:focus-visible {
+  background: #8882;
+  outline: none;
+}
+
 @media (max-width: 700px) {
   input,
   textarea,
@@ -52,6 +82,11 @@ body {
 }
 
 @media (prefers-color-scheme: dark) {
+  #codex2web-attachment-menu {
+    background: #292929;
+    color: #eee;
+  }
+
   #codex2web-status {
     background: #40310f;
     color: #ffe5a3;

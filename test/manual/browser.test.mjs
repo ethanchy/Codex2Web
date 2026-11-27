@@ -51,6 +51,7 @@ await electronBridge.sendWorkerMessageFromView('fixture-worker',{sequence:9});
 });
 window.probeMoveBefore=()=>{const first=document.createElement('i'),second=document.createElement('i');first.id='move-first';second.id='move-second';document.body.append(first,second);document.body.moveBefore(second,first);const moved=second.nextSibling===first;first.remove();second.remove();return moved;};
 window.installMobileSidebarFixture=()=>{const toggle=document.createElement('button');toggle.id='fixture-sidebar-toggle';toggle.setAttribute('aria-label','隐藏侧边栏');const layout=document.createElement('div');layout.id='fixture-sidebar-layout';layout.style.cssText='display:flex;width:390px';const shell=document.createElement('aside');shell.id='fixture-sidebar-shell';shell.style.cssText='display:flex;width:290px;flex:none';const navigation=document.createElement('nav');navigation.setAttribute('aria-label','应用导航');const secondary=document.createElement('aside');secondary.id='fixture-secondary-sidebar';const main=document.createElement('main');main.id='fixture-sidebar-main';main.style.cssText='flex:1;min-width:0';shell.append(navigation,secondary);layout.append(shell,main);toggle.onclick=()=>{const collapsed=toggle.getAttribute('aria-label')==='隐藏侧边栏';toggle.setAttribute('aria-label',collapsed?'显示侧边栏':'隐藏侧边栏');secondary.hidden=collapsed;};document.body.prepend(toggle,layout);return true;};
+window.installAttachmentFixture=()=>{window.nativeAttachmentCalls=0;window.browserAttachmentDrop=null;const button=document.createElement('button');button.id='fixture-attachment-button';button.setAttribute('aria-label','添加文件等内容');button.onclick=()=>window.nativeAttachmentCalls++;const editor=document.createElement('div');editor.id='fixture-attachment-editor';editor.contentEditable='true';document.body.append(button,editor);document.addEventListener('drop',event=>{const files=[...(event.dataTransfer?.files||[])];if(files.length)window.browserAttachmentDrop=files.map(file=>({name:file.name,path:electronBridge.getPathForFile(file),relativePath:file.webkitRelativePath||''}));});return true;};
 window.probeBurst=count=>new Promise((resolve,reject)=>{
 const {port1,port2}=new MessageChannel();const values=[];let started;
 const timer=setTimeout(()=>reject(Error('burst timeout: '+document.querySelector('#codex2web-status')?.textContent)),10000);
@@ -300,6 +301,15 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
   await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display!=="none"'));
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click();document.querySelector("#fixture-sidebar-toggle").remove();document.querySelector("#fixture-sidebar-layout").remove()');
+  await client.evaluate('window.installAttachmentFixture();document.querySelector("#fixture-attachment-button").click()');
+  assert.deepEqual(await client.evaluate('[...document.querySelectorAll("#codex2web-attachment-menu button")].map(button=>button.textContent)'), ['选择文件', '选择文件夹']);
+  assert.equal(await client.evaluate('window.nativeAttachmentCalls'), 0, 'browser picker must prevent the desktop App file dialog');
+  await client.evaluate(`(()=>{const original=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){this.dataset.pickerOpened='true';};document.querySelector('#codex2web-attachment-menu button').click();HTMLInputElement.prototype.click=original;const input=document.querySelector('#codex2web-file-picker'),transfer=new DataTransfer();transfer.items.add(new File(['phone attachment'],'phone.txt',{type:'text/plain'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until(() => client.evaluate('Boolean(window.browserAttachmentDrop?.[0]?.path)'));
+  const browserAttachment = await client.evaluate('window.browserAttachmentDrop[0]');
+  assert.equal(browserAttachment.name, 'phone.txt');
+  assert.match(browserAttachment.path, /attachments/);
+  await client.evaluate('document.querySelector("#fixture-attachment-button").remove();document.querySelector("#fixture-attachment-editor").remove();document.querySelector("#codex2web-file-picker")?.remove();document.querySelector("#codex2web-folder-picker")?.remove();document.querySelector("#codex2web-attachment-menu")?.remove()');
   assert.equal(await client.evaluate('window.opener === null'), true);
   assert.equal(await client.evaluate('window.__C2W_METRICS__.transport'), 'websocket');
   const startupBurst = await client.evaluate('window.probeBurst(1200)');

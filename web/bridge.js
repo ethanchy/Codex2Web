@@ -398,6 +398,60 @@
       filePaths.set(file, result.path);
     }
   }
+  let attachmentMenu;
+  const attachmentLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || '').trim();
+  const isAttachmentButton = element => /^(添加文件等内容|添加文件或照片|add files and more|add files or photos|attach files)$/i.test(attachmentLabel(element));
+  const visible = element => {
+    const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  function attachmentDropTarget() {
+    const editors = [...document.querySelectorAll('textarea,[contenteditable="true"]')].filter(visible);
+    return editors.at(-1) || document.querySelector('main,[role="main"]') || document.getElementById('root') || document.body;
+  }
+  function closeAttachmentMenu() {
+    attachmentMenu?.remove(); attachmentMenu = null;
+  }
+  function createAttachmentInput(directory = false) {
+    const id = directory ? 'codex2web-folder-picker' : 'codex2web-file-picker';
+    const existing = document.getElementById(id); if (existing) return existing;
+    const input = document.createElement('input');
+    input.type = 'file'; input.multiple = true; input.hidden = true;
+    input.id = id;
+    if (directory) { input.setAttribute('webkitdirectory', ''); input.setAttribute('directory', ''); }
+    input.addEventListener('change', () => {
+      const files = [...(input.files || [])]; if (!files.length) return;
+      const transfer = new DataTransfer(); for (const file of files) transfer.items.add(file);
+      input.value = ''; closeAttachmentMenu();
+      attachmentDropTarget().dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    });
+    document.body.append(input); return input;
+  }
+  function openAttachmentMenu(anchor) {
+    if (attachmentMenu) { closeAttachmentMenu(); return; }
+    const chinese = (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh');
+    const menu = document.createElement('div'); menu.id = 'codex2web-attachment-menu'; menu.setAttribute('role', 'menu');
+    const add = (label, directory) => {
+      const button = document.createElement('button'); button.type = 'button'; button.setAttribute('role', 'menuitem'); button.textContent = label;
+      button.onclick = event => { event.preventDefault(); event.stopPropagation(); createAttachmentInput(directory).click(); };
+      menu.append(button);
+    };
+    add(chinese ? '选择文件' : 'Choose files', false);
+    add(chinese ? '选择文件夹' : 'Choose folder', true);
+    document.body.append(menu); attachmentMenu = menu;
+    const rect = anchor.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.bottom = `${Math.max(8, innerHeight - rect.top + 6)}px`;
+    menu.querySelector('button')?.focus();
+  }
+  document.addEventListener('click', event => {
+    const button = event.target?.closest?.('button,[role="button"]');
+    if (button && isAttachmentButton(button)) {
+      event.preventDefault(); event.stopImmediatePropagation(); openAttachmentMenu(button); return;
+    }
+    if (attachmentMenu && !attachmentMenu.contains(event.target)) closeAttachmentMenu();
+  }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeAttachmentMenu(); });
   document.addEventListener('change', event => {
     const files = [...(event.target.files || [])];
     if (!files.length || files.every(file => filePaths.has(file))) return;
