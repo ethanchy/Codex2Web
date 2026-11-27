@@ -366,7 +366,7 @@
     mobileSidebarTimer = null;
     const toggle = findSidebarToggle();
     const navigation = document.querySelector('[aria-label="应用导航"],[aria-label="App navigation"]');
-    let shell = navigation?.parentElement || null;
+    let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
       if (element !== shell) element.removeAttribute('data-c2w-sidebar-shell');

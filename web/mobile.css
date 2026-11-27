@@ -57,6 +57,8 @@ body {
   }
 
   html[data-c2w-full-sidebar-hidden] [data-c2w-sidebar-shell],
+  html[data-c2w-full-sidebar-hidden] .app-shell-left-panel:has([aria-label="应用导航"]),
+  html[data-c2w-full-sidebar-hidden] .app-shell-left-panel:has([aria-label="App navigation"]),
   html[data-c2w-full-sidebar-hidden] *:has(> [aria-label="应用导航"]),
   html[data-c2w-full-sidebar-hidden] *:has(> [aria-label="App navigation"]) {
     display: none !important;
