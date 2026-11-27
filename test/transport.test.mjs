@@ -11,7 +11,7 @@ import { connectSocket } from './helpers/socket-client.mjs';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 100; i++) { const value = fn(); if (value) return value; await wait(10); } throw new Error('Condition timed out'); }
 class Bridge extends EventEmitter {
-  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); }
+  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); }
   async connect() {}
   log() {}
   async stop() {}
@@ -20,6 +20,9 @@ class Bridge extends EventEmitter {
     const [client, port, data] = args;
     if (operation === 'bootstrap') return { version: 'fixture', methods: [], synchronousGetters: [], shared: {} };
     if (operation === 'connect') { await wait(30); this.ports.set(port, client); return true; }
+    if (operation === 'connectManager') { const [, managerPort, hostId, generation] = args; this.ports.set(managerPort, client); this.managers.push({ client, port: managerPort, hostId, generation }); return true; }
+    if (operation === 'subscribeWorker') { this.workers.set(port, client); return true; }
+    if (operation === 'unsubscribeWorker') { if (this.workers.get(port) === client) this.workers.delete(port); return true; }
     if (operation === 'send') {
       if (this.ports.get(port) !== client) throw new Error('Port owner mismatch');
       this.received.push(data); return true;
@@ -33,7 +36,8 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'transport-'));
   const asarPath = path.join(dir, 'app.asar');
-  writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>', 'webview/assets/style.css': 'body{color:red}' });
+  writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
+    'webview/assets/style.css': 'body{color:red}', 'webview/assets/123456.abcdef1234.js': 'globalThis.fixtureAsset=true;' });
   const bridge = new Bridge();
   const gateway = await startGateway({ port: 0, bridge, settingsFile: path.join(dir, 'settings.json'), metadataFile: path.join(dir, 'gateway.json'), app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
   const peers = [];
@@ -68,8 +72,16 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.deepEqual(bridge.received, Array.from({ length: 20 }, (_, i) => i));
   assert.equal(peer.messages.some(value => value.id === 1), false, 'an unrelated slow call must not block outgoing port messages');
   await until(() => peer.messages.some(value => value.id === 22));
-  peer.send({ id: 23, operation: '__proto__' });
-  assert.match((await until(() => peer.messages.find(value => value.id === 23))).error, /Unsupported/);
+  const managerPort = '87654321-4321-4321-4321-cba987654321';
+  peer.send({ id: 23, operation: 'connect-manager', portId: managerPort, hostId: 'fixture-host', generation: 7 });
+  await until(() => bridge.managers.length === 1);
+  assert.deepEqual(bridge.managers[0], { client: a.cfg.clientId, port: managerPort, hostId: 'fixture-host', generation: 7 });
+  peer.send({ id: 24, operation: 'subscribe-worker', workerId: 'fixture-worker' });
+  await until(() => bridge.workers.get('fixture-worker') === a.cfg.clientId);
+  peer.send({ id: 25, operation: 'unsubscribe-worker', workerId: 'fixture-worker' });
+  await until(() => !bridge.workers.has('fixture-worker'));
+  peer.send({ id: 26, operation: '__proto__' });
+  assert.match((await until(() => peer.messages.find(value => value.id === 26))).error, /Unsupported/);
   bridge.emit('event', { type: 'event', clientId: a.cfg.clientId, text: 'compressed state'.repeat(2000) });
   assert.equal((await until(() => peer.messages.find(value => value.text))).text.length, 32000);
   const other = await connectSocket(`${gateway.address}/api/socket?clientId=${b.cfg.clientId}`, { Cookie: b.cookie, Origin: gateway.address, 'Sec-WebSocket-Protocol': `c2w-v1.${b.cfg.csrf}` }); peers.push(other);
@@ -83,6 +95,13 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.equal((await fetch(assetUrl, { headers: { Cookie: a.cookie, 'If-None-Match': resource.headers.get('etag') } })).status, 304);
   assert.equal((await fetch(assetUrl)).status, 401, 'private asset validators cannot bypass authentication');
   assert.equal((await fetch(assetUrl.replace('fixture-hash', 'old-hash'), { headers: { Cookie: a.cookie } })).status, 409);
+  const rootAssetUrl = `${gateway.address}/assets/123456.abcdef1234.js`;
+  const rootAsset = await fetch(rootAssetUrl, { headers: { Cookie: a.cookie } });
+  assert.equal(rootAsset.status, 200);
+  assert.equal(await rootAsset.text(), 'globalThis.fixtureAsset=true;');
+  assert.match(rootAsset.headers.get('cache-control'), /immutable/);
+  assert.equal((await fetch(rootAssetUrl)).status, 401, 'root asset compatibility route remains private');
+  assert.equal((await fetch(`${gateway.address}/assets/%5c..%5cpackage.json`, { headers: { Cookie: a.cookie } })).status, 403);
   peer.close();
   await until(() => !bridge.ports.has(port));
   assert.equal((await connectSocket(url, headers)).status, 403, 'disconnected clients with writes cannot replay operations');

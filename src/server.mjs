@@ -85,10 +85,16 @@ export async function startGateway(options = {}) {
   }
   async function native(body, client, bytes = Buffer.byteLength(JSON.stringify(body))) {
     const permitted = { call: ['call', [client.id, body.method, body.args]], connect: ['connect', [client.id, body.portId]],
+      'connect-manager': ['connectManager', [client.id, body.portId, body.hostId, body.generation]],
+      'subscribe-worker': ['subscribeWorker', [client.id, body.workerId]], 'unsubscribe-worker': ['unsubscribeWorker', [client.id, body.workerId]],
       send: ['send', [client.id, body.portId, body.data]], 'send-batch': ['sendBatch', [client.id, body.portId, body.data]], close: ['closePort', [client.id, body.portId]] };
     const entry = permitted[body.operation];
     if (!Object.hasOwn(permitted, body.operation) || client.pending >= 512 || client.pendingBytes + bytes > 16 * 1024 * 1024) throw new Error(Object.hasOwn(permitted, body.operation) ? '操作积压，请检查网络后重新连接。' : 'Unsupported operation');
-    if (body.operation !== 'call' && !clientPattern.test(body.portId || '')) throw new Error('Invalid port');
+    const portOperation = ['connect', 'connect-manager', 'send', 'send-batch', 'close'].includes(body.operation);
+    const workerOperation = ['subscribe-worker', 'unsubscribe-worker'].includes(body.operation);
+    if (portOperation && !clientPattern.test(body.portId || '')) throw new Error('Invalid port');
+    if (body.operation === 'connect-manager' && (body.hostId === undefined || body.generation === undefined)) throw new Error('Invalid manager connection');
+    if (workerOperation && (typeof body.workerId !== 'string' || !body.workerId.length || body.workerId.length > 128 || /[\x00-\x1f\x7f]/.test(body.workerId))) throw new Error('Invalid worker');
     if (body.operation === 'send-batch' && (!Array.isArray(body.data) || !body.data.length || body.data.length > 64)) throw new Error('Invalid message batch');
     client.pending++; client.pendingBytes += bytes; client.metrics.requests++;
     const received = performance.now();
@@ -101,7 +107,7 @@ export async function startGateway(options = {}) {
       finally { client.metrics.lastBridgeMs = performance.now() - started; }
     };
     try {
-      if (body.operation === 'call') return await run();
+      if (body.operation === 'call' || workerOperation) return await run();
       let queue = client.portQueues.get(body.portId);
       if (!queue) { queue = { tail: Promise.resolve(), failed: null, pending: 0 }; client.portQueues.set(body.portId, queue); }
       queue.pending++;
@@ -187,6 +193,16 @@ export async function startGateway(options = {}) {
       }
       if (!session) return json(res, { error: '请先连接本设备' }, 401);
       if (req.method !== 'GET' && req.headers['x-c2w-csrf'] !== session.csrf) return json(res, { error: '访问授权已失效，请刷新页面。' }, 403);
+      if (url.pathname.startsWith('/assets/') && req.method === 'GET') {
+        const relative = decodeURIComponent(url.pathname.slice(1));
+        if (relative.includes('\\') || relative.split('/').some(part => !part || part === '..' || part === '.')) return json(res, { error: 'Unsafe resource path' }, 403);
+        const entry = `webview/${relative}`;
+        if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
+        const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
+        const value = await assets.get(`${app.fingerprint}:${entry}`, () => archive.readAsync(entry), encoding);
+        const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
+        return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
+      }
       if (url.pathname === '/api/storage' && req.method === 'GET') {
         const data = { ...(await inventory.snapshot(url.searchParams.get('refresh') === '1')), local: local && session.local };
         const value = await pack(Buffer.from(JSON.stringify(data)), contentEncoding(req.headers['accept-encoding']));

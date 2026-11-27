@@ -17,6 +17,7 @@
     'isWindows', 'isMac', 'isLinux', 'isIntelMacBuild', 'isPackaged'];
   const ports = new Map();
   const gitRequests = new Map();
+  const workerSubscriptions = new Map();
   const shared = {};
   let stopped = false;
   const binding = globalThis.__codex2webTransport;
@@ -60,6 +61,41 @@
   function closeClient(clientId) {
     for (const [id, item] of [...ports]) if (item.clientId === clientId) { item.port.close(); ports.delete(id); }
     for (const [id, owner] of [...gitRequests]) if (owner === clientId) gitRequests.delete(id);
+    for (const [workerId, entry] of [...workerSubscriptions]) {
+      entry.clients.delete(clientId);
+      if (!entry.clients.size) {
+        try { entry.unsubscribe(); } catch {}
+        workerSubscriptions.delete(workerId);
+      }
+    }
+  }
+  function subscribeWorker(clientId, workerId) {
+    if (!nativeMethods.has('subscribeToWorkerMessages')) throw new Error('当前 App 不支持 worker 消息订阅');
+    let entry = workerSubscriptions.get(workerId);
+    if (!entry) {
+      const clients = new Set();
+      const unsubscribe = bridge.subscribeToWorkerMessages(workerId, value => {
+        const current = workerSubscriptions.get(workerId);
+        if (!current) return;
+        for (const owner of current.clients) emit({ type: 'event', clientId: owner,
+          channel: `codex_desktop:worker:${workerId}:for-view`, args: encode([value]), ports: [] });
+      });
+      if (typeof unsubscribe !== 'function') throw new Error('当前 App 返回了无效的 worker 订阅');
+      entry = { clients, unsubscribe };
+      workerSubscriptions.set(workerId, entry);
+    }
+    entry.clients.add(clientId);
+    return true;
+  }
+  function unsubscribeWorker(clientId, workerId) {
+    const entry = workerSubscriptions.get(workerId);
+    if (!entry) return true;
+    entry.clients.delete(clientId);
+    if (!entry.clients.size) {
+      try { entry.unsubscribe(); } catch {}
+      workerSubscriptions.delete(workerId);
+    }
+    return true;
   }
   function onMessage(event) {
     // The official preload uses dispatchEvent(new MessageEvent('message',
@@ -70,7 +106,7 @@
     if (event.source !== globalThis && !fromPreload || !event.data || typeof event.data !== 'object') return;
     const data = event.data;
     if (data.type === 'remote-hosted-pip-video-frame') return;
-    if (data.type === 'connect-app-host') return;
+    if (data.type === 'connect-app-host' || data.type === 'codex_desktop:connect-app-server-manager') return;
     if (data.type === 'codex_desktop:git-worker-port') {
       const owner = gitRequests.get(data.requestId);
       if (!owner) return;
@@ -98,6 +134,14 @@
       globalThis.postMessage({ type: 'connect-app-host', port: port1 }, globalThis.location.origin, [port1]);
       return true;
     },
+    connectManager(clientId, portId, hostId, generation) {
+      const { port1, port2 } = new MessageChannel();
+      register(port2, clientId, portId);
+      globalThis.postMessage({ type: 'codex_desktop:connect-app-server-manager', hostId, generation }, globalThis.location.origin, [port1]);
+      return true;
+    },
+    subscribeWorker,
+    unsubscribeWorker,
     send(clientId, portId, data) {
       const entry = ports.get(portId);
       if (!entry || entry.clientId !== clientId) throw new Error('MessagePort 已断开');
@@ -136,12 +180,14 @@
         sessionId: read('getAppSessionId', ''), shared,
       });
     },
-    inspect() { return { clients: new Set([...ports.values()].map(p => p.clientId)).size, ports: ports.size, pendingGitRequests: gitRequests.size }; },
+    inspect() { return { clients: new Set([...ports.values()].map(p => p.clientId)).size, ports: ports.size,
+      pendingGitRequests: gitRequests.size, workerSubscriptions: workerSubscriptions.size }; },
     stop() {
       stopped = true;
       globalThis.removeEventListener('message', onMessage);
       for (const { port } of ports.values()) port.close();
-      ports.clear(); gitRequests.clear();
+      for (const { unsubscribe } of workerSubscriptions.values()) { try { unsubscribe(); } catch {} }
+      ports.clear(); gitRequests.clear(); workerSubscriptions.clear();
     },
   };
   globalThis.__codex2webAgent = agent;

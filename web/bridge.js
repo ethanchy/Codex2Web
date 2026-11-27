@@ -262,18 +262,34 @@
     failSocket('网页已关闭');
     for (const entry of ports.values()) { clearTimeout(entry.timer); entry.batch = []; entry.port.close(); }
     ports.clear();
+    workerSubscriptions.clear();
     void fetch('/api/client-close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ clientId: cfg.clientId }) }).catch(() => {});
   });
   window.addEventListener('message', event => {
-    if (event.source !== window || event.data?.type !== 'connect-app-host') return;
+    if (event.source !== window || !['connect-app-host', 'codex_desktop:connect-app-server-manager'].includes(event.data?.type)) return;
     const port = event.data.port || event.ports[0]; if (!port) return;
     const id = crypto.randomUUID();
     // Register before native startup messages arrive. HTTP waits for its connect
     // acknowledgement; WebSocket sends rely on the gateway's per-port order.
-    const nativeReady = request({ operation: 'connect', portId: id });
+    const nativeReady = event.data.type === 'connect-app-host' ? request({ operation: 'connect', portId: id }) :
+      request({ operation: 'connect-manager', portId: id, hostId: event.data.hostId, generation: event.data.generation });
     relay(port, id, nativeReady);
     nativeReady.catch(error => { port.close(); ports.delete(id); showNotice(error.message, true); });
   });
+
+  const workerSubscriptions = new Map();
+  function ensureWorkerSubscription(workerId) {
+    let entry = workerSubscriptions.get(workerId);
+    if (!entry) {
+      entry = { listeners: new Set(), ready: null };
+      entry.ready = request({ operation: 'subscribe-worker', workerId }).catch(error => {
+        if (workerSubscriptions.get(workerId) === entry) workerSubscriptions.delete(workerId);
+        throw error;
+      });
+      workerSubscriptions.set(workerId, entry);
+    }
+    return entry;
+  }
 
   const target = {};
   for (const method of snapshot.methods || []) target[method] = (...args) => call(method, args);
@@ -303,7 +319,21 @@
     subscribeToWorkerMessages: (workerId, fn) => {
       const channel = `codex_desktop:worker:${workerId}:for-view`;
       let set = listeners.get(channel); if (!set) listeners.set(channel, set = new Set());
-      const listener = (_event, value) => fn(value); set.add(listener); return () => set.delete(listener);
+      const listener = (_event, value) => fn(value); set.add(listener);
+      const entry = ensureWorkerSubscription(workerId); entry.listeners.add(listener);
+      return () => {
+        set.delete(listener); entry.listeners.delete(listener);
+        if (!entry.listeners.size && workerSubscriptions.get(workerId) === entry) {
+          workerSubscriptions.delete(workerId);
+          void entry.ready.then(() => {
+            if (!workerSubscriptions.has(workerId)) return request({ operation: 'unsubscribe-worker', workerId });
+          }).catch(() => {});
+        }
+      };
+    },
+    sendWorkerMessageFromView: async (workerId, value) => {
+      await ensureWorkerSubscription(workerId).ready;
+      return call('sendWorkerMessageFromView', [workerId, value]);
     },
   });
   // Native popup menus belong to the PC, so use the official DOM menu fallback.

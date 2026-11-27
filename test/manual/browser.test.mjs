@@ -18,14 +18,16 @@ async function until(fn, timeout = 15000) { const end = Date.now() + timeout; wh
 async function availablePort() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port; }
 
 const desktopHtml = `<!doctype html><title>fixture-app</title><script>
-window.received=[];window.liveCounter=42;
+window.received=[];window.liveCounter=42;window.workerListeners=new Map;
 window.electronBridge={
 isNewFeatureEnabled:()=>false,getLiveCounter:()=>liveCounter,getPlatform:()=>'win32',
 getSentryInitOptions:()=>({appVersion:'fixture-1'}),getBuildFlavor:()=>'prod',getSystemThemeVariant:()=>'light',getAppSessionId:()=>'fixture-session',getInitialSidebarBootstrap:()=>null,getSharedObjectSnapshotValue:key=>key==='theme'?'light':undefined,
 sendMessageFromView:async value=>{received.push(value);if(value.type==='flow-probe')return value.sequence;window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
+sendWorkerMessageFromView:async(workerId,value)=>{queueMicrotask(()=>{for(const fn of workerListeners.get(workerId)||[])fn({workerId,echo:value});});return true;},
+subscribeToWorkerMessages:(workerId,fn)=>{let set=workerListeners.get(workerId);if(!set)workerListeners.set(workerId,set=new Set);set.add(fn);return()=>{set.delete(fn);if(!set.size)workerListeners.delete(workerId);};},
 connectGitWorker:async requestId=>{const {port1,port2}=new MessageChannel();port2.onmessage=e=>port2.postMessage(e.data);port2.start();window.postMessage({type:'codex_desktop:git-worker-port',requestId},location.origin,[port1]);return true;}
 };
-addEventListener('message',e=>{if(e.data?.type==='connect-app-host'){const p=e.data.port||e.ports[0];p.onmessage=e=>p.postMessage(e.data);p.start();p.postMessage({type:'host-ready'});}});
+addEventListener('message',e=>{if(e.data?.type==='connect-app-host'){const p=e.data.port||e.ports[0];p.onmessage=e=>p.postMessage(e.data);p.start();p.postMessage({type:'host-ready'});}if(e.data?.type==='codex_desktop:connect-app-server-manager'){const p=e.ports[0];p.onmessage=e=>p.postMessage(e.data);p.start();p.postMessage({type:'manager-ready',hostId:e.data.hostId,generation:e.data.generation});}});
 </script>`;
 const webHtml = String.raw`<!doctype html><html><head><title>mapped-ui</title></head><body><button id="send">发送</button><pre id="output"></pre><script>
 window.probePort=async type=>{const id=crypto.randomUUID();return new Promise(async(resolve,reject)=>{
@@ -37,6 +39,15 @@ window.probeAppHostStartup=()=>new Promise((resolve,reject)=>{
 const {port1,port2}=new MessageChannel();let ready=false,echo=false;const timer=setTimeout(()=>reject(Error('startup response lost')),5000);
 port2.onmessage=e=>{if(e.data?.type==='host-ready')ready=true;if(e.data?.type==='startup-probe')echo=true;if(ready&&echo){clearTimeout(timer);port2.close();resolve({ready,echo});}};
 port2.start();window.postMessage({type:'connect-app-host',port:port1},location.origin,[port1]);port2.postMessage({type:'startup-probe'});
+});
+window.probeAppServerManager=()=>new Promise((resolve,reject)=>{
+const {port1,port2}=new MessageChannel();let ready=false,echo=false;const timer=setTimeout(()=>reject(Error('manager response lost')),5000);
+port1.onmessage=e=>{if(e.data?.type==='manager-ready'&&e.data.hostId==='fixture-host'&&e.data.generation===7)ready=true;if(e.data?.type==='manager-probe')echo=true;if(ready&&echo){clearTimeout(timer);port1.close();resolve({ready,echo});}};
+port1.start();window.postMessage({type:'codex_desktop:connect-app-server-manager',hostId:'fixture-host',generation:7},location.origin,[port2]);port1.postMessage({type:'manager-probe'});
+});
+window.probeWorker=()=>new Promise(async(resolve,reject)=>{
+const timer=setTimeout(()=>reject(Error('worker response lost')),5000);const unsubscribe=electronBridge.subscribeToWorkerMessages('fixture-worker',value=>{clearTimeout(timer);unsubscribe();resolve(value);});
+await electronBridge.sendWorkerMessageFromView('fixture-worker',{sequence:9});
 });
 window.probeBurst=count=>new Promise((resolve,reject)=>{
 const {port1,port2}=new MessageChannel();const values=[];let started;
@@ -110,7 +121,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     throw new Error(`Isolated browser debugger did not start within 45 seconds: ${path.basename(chrome)}, exit=${browser.exitCode}; ${browserOutput || 'no browser stderr'}`, { cause: error });
   }
   bridge = new DesktopBridge({ port: debugPort, targetFilter: target => target.url?.includes('/fixture-app') });
-  await until(async () => { await bridge.connect(); return bridge.state === 'ready'; });
+  try { await until(async () => { await bridge.connect(); return bridge.state === 'ready'; }); }
+  catch (error) { throw new Error(`Fixture App attachment failed: ${JSON.stringify(bridge.diagnostics)}; ${browserOutput || 'no browser stderr'}`, { cause: error }); }
   assert.equal(bridge.snapshot.version, 'fixture-1');
   const nativeRequest = bridge.request.bind(bridge);
   bridge.request = async (operation, args) => {
@@ -129,7 +141,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       startupLogo = icon.toString().replace('<svg ', '<svg class="startup-loader__base" hidden ');
     } finally { reader.close(); }
   }
-  writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `${startupLogo}</body>`), 'webview/assets/test.css': 'body{color:red}' });
+  writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `<script src="/assets/test-root.js"></script>${startupLogo}</body>`),
+    'webview/assets/test.css': 'body{color:red}', 'webview/assets/test-root.js': 'window.rootAssetLoaded=true;' });
   gateway = await startGateway({ port: 0, bridge, dataRoot: runtimeDir,
     networkInterfaces: () => ({ ethernet: [{ address: '192.168.1.20', internal: false }], vpn: [{ address: '100.86.0.2', internal: false }, { address: 'fd00::7', internal: false }], ipv6: Array.from({ length: 10 }, (_, i) => ({ address: `2408:8256:2682:3fd2:abcd:1234:5678:${i + 10}`, internal: false })) }),
     settingsFile: path.join(runtimeDir, 'settings.json'), metadataFile: path.join(runtimeDir, 'gateway.json'), app: { asarPath, version: 'fixture-1', fingerprint: 'fixture-hash' } });
@@ -273,6 +286,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   client = await new CdpClient(workspacePages.find(page => page.id === workspace.targetId).webSocketDebuggerUrl).connect();
   await client.command('Page.enable');
   await until(() => client.evaluate('typeof window.probePort === "function"'));
+  assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.opener === null'), true);
   assert.equal(await client.evaluate('window.__C2W_METRICS__.transport'), 'websocket');
   const startupBurst = await client.evaluate('window.probeBurst(1200)');
@@ -288,6 +302,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.deepEqual(await client.evaluate('window.probePort("git")'), { bytes: [1, 2, 255], integer: '777777777777777777' });
   assert.deepEqual(await client.evaluate('window.probePort("app-host")'), { bytes: [1, 2, 255], integer: '777777777777777777' });
   assert.deepEqual(await client.evaluate('window.probeAppHostStartup()'), { ready: true, echo: true });
+  assert.deepEqual(await client.evaluate('window.probeAppServerManager()'), { ready: true, echo: true });
+  assert.deepEqual(await client.evaluate('window.probeWorker()'), { workerId: 'fixture-worker', echo: { sequence: 9 } });
   assert.equal(await client.evaluate('window.electronBridge.getSharedObjectSnapshotValue("theme")'), 'light');
   assert.equal(await client.evaluate('window.electronBridge.isNewFeatureEnabled() === false'), true);
   assert.equal(await client.evaluate('window.electronBridge.getLiveCounter()'), 42);
@@ -299,6 +315,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.command('Page.navigate', { url: gateway.address });
   await until(async () => (await bridge.request('inspect')).ports === 0);
   assert.equal((await bridge.request('inspect')).pendingGitRequests, 0);
+  assert.equal((await bridge.request('inspect')).workerSubscriptions, 0);
   assert.equal(status.bridge.state, 'ready');
   // Add 100 ms in each direction at the TCP stream, preserving packet order.
   // This affects both WebSocket data and the legacy HTTP/SSE fallback equally.
