@@ -107,6 +107,7 @@ The gateway reads official interface resources from the local app, forwards brow
 <summary>Current validation and limits</summary>
 
 - Tested on Windows 11 with Codex App `26.1027.51404`: interface loading, projects / existing chats, live progress, and page reload.
+- On AppX `26.1120.6357.0` (internal version `26.1120.50957`), validated the newer dynamic assets, App Server manager, App Host / Git ports, and initial page startup; complete write operations remain subject to the limits below.
 - Checked opening and closing model, reasoning, permission, attachment-entry, chat-action, and top-bar menus. This does not verify every menu action's submitted result.
 - Automated tests also cover messages, App Host / Git ports, authentication, and launcher lifecycle.
 - Native file dialogs, complex previews, picture-in-picture, browser tools, and document / spreadsheet / presentation features have not received complete validation.
