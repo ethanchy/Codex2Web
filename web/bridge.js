@@ -1,6 +1,14 @@
 (() => {
   const cfg = window.__C2W_CONFIG__;
   if (!cfg) return;
+  // Newer App bundles use ParentNode.moveBefore(), while otherwise capable
+  // Chromium-based browsers can predate that DOM API. Moving with
+  // insertBefore is sufficient for the browser-hosted UI fallback.
+  for (const prototype of [globalThis.Element?.prototype, globalThis.Document?.prototype, globalThis.DocumentFragment?.prototype]) {
+    if (!prototype || typeof prototype.moveBefore === 'function') continue;
+    Object.defineProperty(prototype, 'moveBefore', { configurable: true, writable: true,
+      value(node, before) { return this.insertBefore(node, before ?? null); } });
+  }
   const NativeSocket = window.WebSocket;
   const listeners = new Map();
   const ports = new Map();

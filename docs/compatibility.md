@@ -22,6 +22,8 @@ App 的本地调试接口必须在启动时开启。启动中心使用原来的�
 
 在 `26.1120.6357.0` 上另行检查了根路径动态资源加载、旧 App Host、新 App Server manager、Git MessagePort、初始化消息和启动加载器退出。该次检查未提交聊天或审批，不扩大为完整写操作兼容声明。
 
+新版官方界面使用 `ParentNode.moveBefore()`。对缺少该 DOM API、但其他能力可用的 Chromium 浏览器，网关在官方脚本执行前提供基于 `insertBefore()` 的兼容实现；已在 Cent Browser 5.2（Chromium 134）复现并验证启动问题。
+
 自动化测试覆盖归档读取、通道识别、传输数据、认证、管理接口、App Host／Git 端口及 Windows 启动生命周期。
 
 WebSocket／HTTP 回退的保序与弱网模拟、双向压缩、版本资源缓存和 getter 快照检查使用受控浏览器接口，不能替代真实 App 全部功能的验收。网页初始化时的连接中断修复已获用户实测确认。

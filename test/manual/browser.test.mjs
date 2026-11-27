@@ -49,6 +49,7 @@ window.probeWorker=()=>new Promise(async(resolve,reject)=>{
 const timer=setTimeout(()=>reject(Error('worker response lost')),5000);const unsubscribe=electronBridge.subscribeToWorkerMessages('fixture-worker',value=>{clearTimeout(timer);unsubscribe();resolve(value);});
 await electronBridge.sendWorkerMessageFromView('fixture-worker',{sequence:9});
 });
+window.probeMoveBefore=()=>{const first=document.createElement('i'),second=document.createElement('i');first.id='move-first';second.id='move-second';document.body.append(first,second);document.body.moveBefore(second,first);const moved=second.nextSibling===first;first.remove();second.remove();return moved;};
 window.probeBurst=count=>new Promise((resolve,reject)=>{
 const {port1,port2}=new MessageChannel();const values=[];let started;
 const timer=setTimeout(()=>reject(Error('burst timeout: '+document.querySelector('#codex2web-status')?.textContent)),10000);
@@ -287,6 +288,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.command('Page.enable');
   await until(() => client.evaluate('typeof window.probePort === "function"'));
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
+  assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
   assert.equal(await client.evaluate('window.opener === null'), true);
   assert.equal(await client.evaluate('window.__C2W_METRICS__.transport'), 'websocket');
   const startupBurst = await client.evaluate('window.probeBurst(1200)');
