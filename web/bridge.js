@@ -350,6 +350,46 @@
   window.codexWindowType = 'electron';
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
 
+  const mobileSidebarMedia = matchMedia('(max-width: 700px)');
+  let mobileSidebarTimer;
+  const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
+  const sidebarToggleState = element => {
+    const label = sidebarLabel(element);
+    if (/^(显示侧边栏|show sidebar)$/i.test(label)) return 'collapsed';
+    if (/^(隐藏侧边栏|hide sidebar)$/i.test(label)) return 'expanded';
+    return null;
+  };
+  function findSidebarToggle() {
+    return [...document.querySelectorAll('button,[role="button"]')].find(element => sidebarToggleState(element));
+  }
+  function syncMobileSidebar() {
+    mobileSidebarTimer = null;
+    const toggle = findSidebarToggle();
+    const navigation = document.querySelector('[aria-label="应用导航"],[aria-label="App navigation"]');
+    let shell = navigation?.parentElement || null;
+    if (toggle && shell?.contains(toggle)) shell = navigation;
+    for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
+      if (element !== shell) element.removeAttribute('data-c2w-sidebar-shell');
+    }
+    shell?.setAttribute('data-c2w-sidebar-shell', '');
+    for (const element of document.querySelectorAll('[data-c2w-sidebar-toggle]')) {
+      if (element !== toggle) element.removeAttribute('data-c2w-sidebar-toggle');
+    }
+    toggle?.setAttribute('data-c2w-sidebar-toggle', '');
+    const collapsed = mobileSidebarMedia.matches && sidebarToggleState(toggle) === 'collapsed' && Boolean(navigation);
+    document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
+  }
+  function scheduleMobileSidebarSync() {
+    if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
+  }
+  document.addEventListener('click', event => {
+    const toggle = findSidebarToggle();
+    if (!toggle || event.target !== toggle && !toggle.contains(event.target)) return;
+    if (sidebarToggleState(toggle) === 'collapsed') document.documentElement.removeAttribute('data-c2w-full-sidebar-hidden');
+    setTimeout(scheduleMobileSidebarSync, 0);
+  }, true);
+  mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
+
   async function uploadFiles(files) {
     for (const file of files) {
       if (filePaths.has(file)) continue;
@@ -373,6 +413,10 @@
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
     const home = document.createElement('a'); home.id = 'codex2web-home'; home.href = '/'; home.textContent = '网关'; home.title = '连接与诊断'; document.body.append(home);
+    const sidebarObserver = new MutationObserver(scheduleMobileSidebarSync);
+    sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'hidden'] });
+    scheduleMobileSidebarSync();
+    window.addEventListener('pagehide', () => sidebarObserver.disconnect(), { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {

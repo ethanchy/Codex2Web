@@ -50,6 +50,7 @@ const timer=setTimeout(()=>reject(Error('worker response lost')),5000);const uns
 await electronBridge.sendWorkerMessageFromView('fixture-worker',{sequence:9});
 });
 window.probeMoveBefore=()=>{const first=document.createElement('i'),second=document.createElement('i');first.id='move-first';second.id='move-second';document.body.append(first,second);document.body.moveBefore(second,first);const moved=second.nextSibling===first;first.remove();second.remove();return moved;};
+window.installMobileSidebarFixture=()=>{const toggle=document.createElement('button');toggle.id='fixture-sidebar-toggle';toggle.setAttribute('aria-label','隐藏侧边栏');const shell=document.createElement('div');shell.id='fixture-sidebar-shell';const navigation=document.createElement('nav');navigation.setAttribute('aria-label','应用导航');const secondary=document.createElement('aside');secondary.id='fixture-secondary-sidebar';shell.append(navigation,secondary);toggle.onclick=()=>{const collapsed=toggle.getAttribute('aria-label')==='隐藏侧边栏';toggle.setAttribute('aria-label',collapsed?'显示侧边栏':'隐藏侧边栏');secondary.hidden=collapsed;};document.body.prepend(toggle,shell);return true;};
 window.probeBurst=count=>new Promise((resolve,reject)=>{
 const {port1,port2}=new MessageChannel();const values=[];let started;
 const timer=setTimeout(()=>reject(Error('burst timeout: '+document.querySelector('#codex2web-status')?.textContent)),10000);
@@ -289,6 +290,15 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('typeof window.probePort === "function"'));
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
+  await client.command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await client.evaluate('window.installMobileSidebarFixture();document.querySelector("#fixture-sidebar-toggle").click()');
+  await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display==="none"&&getComputedStyle(document.querySelector("#fixture-sidebar-toggle")).display!=="none"'));
+  await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
+  await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display!=="none"'));
+  await client.command('Emulation.clearDeviceMetricsOverride');
+  await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
+  await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display!=="none"'));
+  await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click();document.querySelector("#fixture-sidebar-toggle").remove();document.querySelector("#fixture-sidebar-shell").remove()');
   assert.equal(await client.evaluate('window.opener === null'), true);
   assert.equal(await client.evaluate('window.__C2W_METRICS__.transport'), 'websocket');
   const startupBurst = await client.evaluate('window.probeBurst(1200)');
