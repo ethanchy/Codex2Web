@@ -93,6 +93,10 @@ Codex2Web 是一个轻量的本地网页网关。它把 **Windows 上已安装�
 
 公网地址的协议、主机名和端口必须与浏览器地址栏完全一致，否则 Host、Origin 或 WebSocket 校验会拒绝连接。该功能不开放新的公网端口；只有本机 frpc 能访问专用回环入口。
 
+### 手机侧栏
+
+网页宽度不超过 700px 时，官方“隐藏侧边栏”按钮会同时收起项目／聊天侧栏和最左侧应用导航栏，为聊天内容释放完整宽度。顶部的同一按钮保持可见，再次点击即可恢复；桌面宽度和官方客户端不受影响。
+
 ## 与同类项目的区别
 
 以下依据公开实现路线，比较 [0xcaff/codex-web](https://github.com/0xcaff/codex-web) 和 [RyensX/OpenCodex](https://github.com/RyensX/OpenCodex)。

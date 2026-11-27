@@ -93,6 +93,10 @@ The launch center's **External proxy / FRP** section creates a dedicated loopbac
 
 The public protocol, host, and port must exactly match the browser address bar or Host, Origin, and WebSocket validation will reject the connection. This feature opens no public port by itself; only the local frpc process reaches the dedicated loopback entry.
 
+### Mobile sidebar
+
+At viewport widths up to 700px, the official **Hide sidebar** button collapses both the projects / chats sidebar and the leftmost application navigation rail, leaving the full width for chat content. The same top button remains visible and restores the sidebar on the next click. Desktop widths and the official desktop app are unchanged.
+
 ## Project comparison
 
 The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) and [RyensX/OpenCodex](https://github.com/RyensX/OpenCodex). This compares their documented approaches, not performance benchmarks.

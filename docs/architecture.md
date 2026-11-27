@@ -103,4 +103,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 独立监听避免了原始 TCP 隧道的本质歧义：公网客户端可以任意伪造 HTTP Host，因此不能根据代理到网关的回环源地址授予本机权限。Sakura Frp 必须转发到独立端口，而不是管理员入口。
 
+移动网页通过官方侧栏按钮的 `aria-label` 判断展开状态，并以“应用导航／App navigation”定位导航容器。在宽度不超过 700px 时，官方侧栏进入收起状态会额外隐藏应用导航容器；按钮位于容器外，始终保留为恢复入口。监听使用可在后台标签页运行的去重定时器，不依赖可能被节流暂停的 `requestAnimationFrame`。所有标记和 CSS 只注入浏览器响应，不进入桌面 App。
+
 更多限制见 [compatibility.md](compatibility.md)。
