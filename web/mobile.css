@@ -22,21 +22,6 @@ body {
   cursor: pointer;
 }
 
-#codex2web-home {
-  position: fixed;
-  z-index: 2147483645;
-  right: 12px;
-  bottom: 12px;
-  border: 1px solid #8885;
-  border-radius: 20px;
-  background: #fbfbfbee;
-  color: #303030;
-  text-decoration: none;
-  padding: 6px 12px;
-  font: 12px system-ui;
-  box-shadow: 0 2px 8px #0001;
-}
-
 @media (max-width: 700px) {
   input,
   textarea,
@@ -46,10 +31,6 @@ body {
 
   button {
     touch-action: manipulation;
-  }
-
-  #codex2web-home {
-    bottom: calc(8px + env(safe-area-inset-bottom));
   }
 
   body {
@@ -71,11 +52,6 @@ body {
 }
 
 @media (prefers-color-scheme: dark) {
-  #codex2web-home {
-    background: #292929ee;
-    color: #eee;
-  }
-
   #codex2web-status {
     background: #40310f;
     color: #ffe5a3;

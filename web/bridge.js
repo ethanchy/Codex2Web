@@ -412,7 +412,6 @@
     uploadFiles(files).then(() => event.target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))).catch(error => showNotice(error.message, true));
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    const home = document.createElement('a'); home.id = 'codex2web-home'; home.href = '/'; home.textContent = '网关'; home.title = '连接与诊断'; document.body.append(home);
     const sidebarObserver = new MutationObserver(scheduleMobileSidebarSync);
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'hidden'] });
     scheduleMobileSidebarSync();

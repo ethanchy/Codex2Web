@@ -288,6 +288,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   client = await new CdpClient(workspacePages.find(page => page.id === workspace.targetId).webSocketDebuggerUrl).connect();
   await client.command('Page.enable');
   await until(() => client.evaluate('typeof window.probePort === "function"'));
+  assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
   await client.command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
