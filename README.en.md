@@ -79,7 +79,19 @@ Remote speed depends on the host upload and VPN path. The official Codex UI stay
 
 If access fails, check both devices' network / VPN and the host firewall; the project does not change firewall rules. If the gateway disconnects, reopen the launcher on the host and click **重新检测** (Check again). See **连接与诊断** (Connection diagnostics) for further clues.
 
-**Do not expose the gateway or the app's debugging port directly to the public internet.** The gateway uses HTTP by default; remote access should use a trusted VPN. Reverse proxies require additional authentication design; there is no one-click proxy setup.
+**Do not expose the administrator entry or the app's debugging port directly to the public internet.** The gateway uses HTTP by default; prefer a trusted VPN for remote access. Raw TCP tunnels should use the dedicated external-proxy entry below.
+
+### 5. Sakura Frp / external TCP proxies
+
+The launch center's **External proxy / FRP** section creates a dedicated loopback listener, `127.0.0.1:4240` by default. It always treats connections as remote, requires the Codex2Web access password, and cannot perform host-only administration such as launching the app, changing passwords, or stopping the gateway.
+
+1. Configure a Codex2Web access password.
+2. Enter the exact public URL opened by the browser, such as `https://node-or-domain:remote-port`.
+3. Choose an unused dedicated local port and enable the external proxy.
+4. Change the Sakura Frp local target to the displayed address, for example `127.0.0.1:4240`; **do not keep forwarding to `4237`**.
+5. Also enable HTTPS, access authentication / TOTP, and suitable IP restrictions in Sakura Frp.
+
+The public protocol, host, and port must exactly match the browser address bar or Host, Origin, and WebSocket validation will reject the connection. This feature opens no public port by itself; only the local frpc process reaches the dedicated loopback entry.
 
 ## Project comparison
 

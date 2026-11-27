@@ -99,4 +99,8 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 可信本机访问不要求额外登录。反向代理若把远程请求表现为本机连接，需要额外认证，不可直接当作已支持的公网方案。
 
+外部 TCP 代理使用第二个、仅监听 `127.0.0.1` 的 HTTP Server。它与管理员入口共享会话、资源和 App bridge，但所有请求无条件按远程连接处理：不自动创建本机会话，不返回本机 PID，也不能调用本机管理接口。外部监听只接受配置的单一 HTTP／HTTPS Origin；HTTP、WebSocket、Cookie 与 CSRF 使用同一 Origin。HTTPS Origin 的会话 Cookie 带 `Secure`。
+
+独立监听避免了原始 TCP 隧道的本质歧义：公网客户端可以任意伪造 HTTP Host，因此不能根据代理到网关的回环源地址授予本机权限。Sakura Frp 必须转发到独立端口，而不是管理员入口。
+
 更多限制见 [compatibility.md](compatibility.md)。
