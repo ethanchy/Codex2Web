@@ -12,7 +12,8 @@ test('launch center explains gateway loss, disables actions and recovers without
     hidden: false, disabled: false, checked: false, value: '', textContent: '', innerHTML: '', children: [], replaceChildren() { this.children = []; }, append(...items) { this.children.push(...items); }, showModal() {}, close() {},
   }]));
   const state = { csrf: 'fixture-csrf', gatewayVersion: 'fixture-gateway', local: true, app: { running: false, available: true, version: 'fixture', fingerprint: 'fixture' },
-    bridge: { state: 'needs-setup', port: 9222 }, passwordConfigured: false, lan: false, networkChanging: false, port: 4237, addresses: [], diagnostics: [] };
+    bridge: { state: 'needs-setup', port: 9222 }, passwordConfigured: false, lan: false, networkChanging: false, port: 4237, addresses: [], diagnostics: [],
+    proxy: { enabled: false, changing: false, error: '', origin: '', port: 4240, target: '127.0.0.1:4240' } };
   let offline = false, poll;
   const storage = { local: true, scannedAt: '2026-11-03T00:00:00Z',
     runtime: { path: 'D:\\fixture', bytes: 10, errors: 0, skippedLinks: 0, attachmentsPath: 'D:\\fixture\\attachments', logs: { bytes: 0, files: 0, paths: [] }, uploads: { bytes: 0, files: 0 }, other: { files: 0 } },
@@ -41,6 +42,7 @@ test('launch center explains gateway loss, disables actions and recovers without
   assert.equal(elements.get('#app-action').hidden, true);
   assert.equal(elements.get('#network-toggle').disabled, true);
   assert.equal(elements.get('#network-consent').disabled, true);
+  assert.equal(elements.get('#proxy-toggle').disabled, true);
   assert.doesNotMatch(elements.get('#action-message').textContent, /Failed to fetch/);
   await poll();
   offline = false;
@@ -50,9 +52,17 @@ test('launch center explains gateway loss, disables actions and recovers without
   assert.equal(elements.get('#app-action').disabled, false);
   assert.equal(elements.get('#network-toggle').disabled, false);
   assert.equal(elements.get('#network-consent').disabled, false);
+  assert.equal(elements.get('#proxy-toggle').disabled, false);
   assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/app/start').length, 1);
   assert.equal(elements.get('#storage-items').children.length, 8);
   assert.match(elements.get('#storage-root').textContent, /fixture/);
+  elements.get('#proxy-origin').value = 'https://external.example:60237';
+  elements.get('#proxy-port').value = '4240';
+  elements.get('#proxy-password').value = 'fixture-proxy-password';
+  elements.get('#proxy-consent').checked = true;
+  await elements.get('#proxy-form').onsubmit({ preventDefault() {} });
+  assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/password').length, 1);
+  assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/proxy').length, 1);
   await elements.get('#cache-confirm').onclick();
   assert.equal(calls.filter(call => call.method === 'POST' && call.url === '/api/cache/clear').length, 1);
   assert.match(elements.get('#storage-feedback').textContent, /已释放 20 B/);

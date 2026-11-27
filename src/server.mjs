@@ -34,6 +34,22 @@ const readJson = async req => {
   return JSON.parse(data.toString('utf8'));
 };
 
+function normalizeProxyOrigin(value) {
+  if (typeof value !== 'string' || value.length > 512) throw new Error('外部访问地址无效。');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('外部访问地址无效。'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('外部访问地址须为不含路径的完整 HTTP／HTTPS 地址。');
+  }
+  return url.origin;
+}
+
+function normalizeProxyPort(value) {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('外部代理本地端口须为 1024–65535。');
+  return port;
+}
+
 export async function startGateway(options = {}) {
   let app = options.app || discoverApp(options.appPath);
   let archive = new AsarReader(app.asarPath);
@@ -48,6 +64,17 @@ export async function startGateway(options = {}) {
   const listenHost = lan ? '::' : '127.0.0.1';
   let networkChanging = false;
   let networkError = '';
+  const savedProxy = options.proxy ?? auth.settings.proxy ?? {};
+  let proxyConfig = { enabled: false, origin: '', port: 4240 };
+  let proxyActive = false;
+  let proxyChanging = false;
+  let proxyError = '';
+  try {
+    proxyConfig = { enabled: Boolean(savedProxy.enabled && auth.settings.password),
+      origin: savedProxy.origin ? normalizeProxyOrigin(savedProxy.origin) : '',
+      port: savedProxy.port === undefined ? 4240 : normalizeProxyPort(savedProxy.port) };
+    if (proxyConfig.enabled && !proxyConfig.origin) throw new Error('外部访问地址无效。');
+  } catch (error) { proxyError = `外部代理配置未启用：${error.message}`; }
   let stopping = false;
   const assets = new ResourceCache();
   const inventory = new StorageInventory({ dataRoot, webRoot: path.join(PROJECT_ROOT, 'web'), settingsFile: auth.file, metadataFile, archive: () => archive, cache: assets });
@@ -76,12 +103,24 @@ export async function startGateway(options = {}) {
     client.stream?.destroy();
     clients.delete(id); client.socket?.close(); bridge.closeClient(id);
   }
-  function access(req) {
-    const url = new URL(req.url, `http://${req.headers.host || ''}`);
+  function access(req, external = false) {
     const { hosts, addresses } = networkAccess(server.address().port, options.networkInterfaces?.());
+    if (external) {
+      if (!proxyActive || !proxyConfig.origin) throw new Error('外部代理未启用');
+      const configured = new URL(proxyConfig.origin);
+      if (String(req.headers.host || '').toLowerCase() !== configured.host.toLowerCase()) throw new Error('不允许的外部访问地址');
+      const url = new URL(req.url, configured.origin);
+      if (url.origin !== configured.origin || req.headers.origin && req.headers.origin !== configured.origin) throw new Error('跨站请求已拒绝');
+      return { url, addresses, external: true };
+    }
+    const url = new URL(req.url, `http://${req.headers.host || ''}`);
     if (!hosts.has(url.hostname.toLowerCase())) throw new Error('不允许的访问地址');
     if (req.headers.origin && req.headers.origin !== url.origin) throw new Error('跨站请求已拒绝');
-    return { url, addresses };
+    return { url, addresses, external: false };
+  }
+  function proxyStatus(local = true) {
+    return { enabled: proxyActive, changing: proxyChanging, error: proxyError,
+      ...(local ? { origin: proxyConfig.origin, port: proxyConfig.port, target: `127.0.0.1:${proxyConfig.port}` } : {}) };
   }
   async function native(body, client, bytes = Buffer.byteLength(JSON.stringify(body))) {
     const permitted = { call: ['call', [client.id, body.method, body.args]], connect: ['connect', [client.id, body.portId]],
@@ -151,16 +190,16 @@ export async function startGateway(options = {}) {
     } catch (error) { if (!stopping) bridge.log('info', `资源预热未完成，将按需加载：${error.message}`); }
   }
 
-  const server = http.createServer(async (req, res) => {
+  async function handleRequest(req, res, external = false) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.plaid.com https://persistent.oaistatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; frame-src 'self' blob: https:; worker-src 'self' blob:; media-src 'self' blob: data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'");
     try {
       let url, addresses;
-      try { ({ url, addresses } = access(req)); }
+      try { ({ url, addresses } = access(req, external)); }
       catch (error) { return json(res, { error: error.message }, 403); }
-      const local = isLoopback(req.socket.remoteAddress);
+      const local = !external && isLoopback(req.socket.remoteAddress);
       let session = auth.getSession(req);
       if (!session && local && req.method === 'GET' && url.pathname === '/') {
         session = auth.createSession(true); res.setHeader('Set-Cookie', auth.cookie(session));
@@ -169,7 +208,7 @@ export async function startGateway(options = {}) {
       if (url.pathname === '/api/login' && req.method === 'POST') {
         const { password } = await readJson(req);
         if (!auth.verifyPassword(password, req.socket.remoteAddress)) return json(res, { error: auth.settings.password ? '访问密码不正确' : '请先在主电脑设置访问密码' }, 401);
-        session = auth.createSession(local); res.setHeader('Set-Cookie', auth.cookie(session)); return json(res, { ok: true });
+        session = auth.createSession(local); res.setHeader('Set-Cookie', auth.cookie(session, external && url.protocol === 'https:')); return json(res, { ok: true });
       }
       if (url.pathname === '/') {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
@@ -230,6 +269,7 @@ export async function startGateway(options = {}) {
         const appStatus = bridge.state === 'ready' ? { running: true, available: true } : await lifecycle.status();
         return json(res, { csrf: session.csrf, gatewayVersion: version, app: { version: app.version, fingerprint: app.fingerprint, ...appStatus }, bridge: { state: bridge.state, port: bridge.port, version: bridge.snapshot?.version },
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
+          proxy: proxyStatus(local && session.local),
           addresses, diagnostics: bridge.diagnostics,
           performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : 'http', pending: client.pending, ...client.metrics })) });
       }
@@ -257,6 +297,24 @@ export async function startGateway(options = {}) {
         if (body.enabled === lan) return json(res, { ok: true, lan });
         networkChanging = true; networkError = '';
         res.once('finish', () => setTimeout(() => void changeNetwork(body.enabled), 100));
+        return json(res, { accepted: true }, 202);
+      }
+      if (url.pathname === '/api/proxy' && req.method === 'POST') {
+        if (!local || !session.local) return json(res, { error: '请在主电脑管理外部代理。' }, 403);
+        const body = await readJson(req);
+        if (typeof body.enabled !== 'boolean') return json(res, { error: '无效的外部代理设置。' }, 400);
+        if (body.enabled && !auth.settings.password) return json(res, { error: '请先设置访问密码。' }, 400);
+        if (body.enabled && body.authorized !== true) return json(res, { error: '请先确认外部代理安全提示。' }, 400);
+        let next = { enabled: false, origin: proxyConfig.origin, port: proxyConfig.port };
+        if (body.enabled) {
+          try { next = { enabled: true, origin: normalizeProxyOrigin(body.origin), port: normalizeProxyPort(body.port) }; }
+          catch (error) { return json(res, { error: error.message }, 400); }
+          if (next.port === server.address().port) return json(res, { error: '外部代理端口不能与网关端口相同。' }, 400);
+        }
+        if (proxyChanging) return json(res, { error: '正在切换，请稍候。' }, 409);
+        if (body.enabled === proxyActive && (!body.enabled || next.origin === proxyConfig.origin && next.port === proxyConfig.port)) return json(res, { ok: true, proxy: proxyStatus() });
+        proxyChanging = true; proxyError = '';
+        res.once('finish', () => setTimeout(() => void changeProxy(next), 100));
         return json(res, { accepted: true }, 202);
       }
       if (url.pathname === '/api/shutdown' && req.method === 'POST') {
@@ -326,7 +384,7 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           let data = await archive.readAsync(entry);
           const id = crypto.randomUUID();
-          const client = { id, sessionId: session.id, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
+          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
@@ -343,16 +401,18 @@ export async function startGateway(options = {}) {
       }
       return json(res, { error: 'Not found' }, 404);
     } catch (error) { if (!res.headersSent) json(res, { error: error.message }, 500); else res.destroy(); }
-  });
-  server.on('upgrade', (req, socket, head) => {
+  }
+  const server = http.createServer((req, res) => void handleRequest(req, res, false));
+  const proxyServer = http.createServer((req, res) => void handleRequest(req, res, true));
+  function handleUpgrade(req, socket, head, external = false) {
     try {
-      const { url } = access(req);
+      const { url } = access(req, external);
       const session = auth.getSession(req);
       const protocol = `c2w-v1.${session?.csrf}`;
       const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
       if (url.pathname !== '/api/socket' || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
       const client = requireClient(url.searchParams.get('clientId'), session);
-      if (client.connections) throw new Error('Client already connected');
+      if (client.external !== external || client.connections) throw new Error('Client already connected');
       const peer = upgradeSocket(req, socket, head, protocol, url.searchParams.get('compression') === 'gzip');
       if (!peer) return;
       clearTimeout(client.timer); client.connections = 1; client.socket = peer;
@@ -376,12 +436,25 @@ export async function startGateway(options = {}) {
       });
       peer.send({ type: 'connected' });
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
-  });
+  }
+  server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, false));
+  proxyServer.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, true));
   const heartbeat = setInterval(() => { for (const client of clients.values()) if (client.response && !client.response.destroyed) (client.stream || client.response).write(': heartbeat\n\n'); }, 15000);
   const reconnect = setInterval(() => { if (['disconnected', 'needs-setup'].includes(bridge.state)) void connect().catch(error => bridge.log('error', error.message)); }, 10000);
-  server.requestTimeout = 120000;
-  server.keepAliveTimeout = 65000;
+  for (const httpServer of [server, proxyServer]) { httpServer.requestTimeout = 120000; httpServer.keepAliveTimeout = 65000; }
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, listenHost, resolve); });
+  const listenProxy = proxyPort => new Promise((resolve, reject) => {
+    const fail = error => { proxyServer.removeListener('listening', success); reject(error); };
+    const success = () => { proxyServer.removeListener('error', fail); resolve(); };
+    proxyServer.once('error', fail); proxyServer.once('listening', success); proxyServer.listen(proxyPort, '127.0.0.1');
+  });
+  if (proxyConfig.enabled) {
+    if (proxyConfig.port === server.address().port) proxyError = '外部代理配置未启用：端口与网关相同。';
+    else {
+      try { await listenProxy(proxyConfig.port); proxyActive = true; }
+      catch (error) { proxyError = `外部代理启动失败：${error.message}`; }
+    }
+  }
   fs.mkdirSync(path.dirname(metadataFile), { recursive: true });
   gatewayMetadata = { pid: process.pid, port: server.address().port, startedAt: new Date().toISOString(), cacheVersion };
   fs.writeFileSync(metadataFile, JSON.stringify(gatewayMetadata));
@@ -407,13 +480,36 @@ export async function startGateway(options = {}) {
       await listen(previous ? '::' : '127.0.0.1').catch(error => bridge.log('error', error.message));
     } finally { networkChanging = false; }
   }
+  async function changeProxy(next) {
+    const previous = { ...proxyConfig, enabled: proxyActive };
+    for (const [id, client] of [...clients]) if (client.external) dispose(id);
+    if (proxyServer.listening) {
+      proxyServer.closeAllConnections();
+      await new Promise(resolve => proxyServer.close(resolve));
+    }
+    proxyActive = false;
+    try {
+      if (next.enabled) await listenProxy(next.port);
+      proxyConfig = next; proxyActive = next.enabled; auth.setProxy(next);
+    } catch (error) {
+      proxyError = `外部代理切换失败：${error.message}`;
+      bridge.log('error', proxyError);
+      proxyConfig = previous;
+      if (previous.enabled) {
+        try { await listenProxy(previous.port); proxyActive = true; }
+        catch (restoreError) { bridge.log('error', `外部代理恢复失败：${restoreError.message}`); }
+      }
+    } finally { proxyChanging = false; }
+  }
   async function stop() {
     if (stopping) return; stopping = true;
     clearInterval(heartbeat); clearInterval(reconnect);
     for (const id of [...clients.keys()]) dispose(id);
     await bridge.stop();
-    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); archive.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    if (proxyServer.listening) { proxyServer.closeAllConnections(); await new Promise(resolve => proxyServer.close(resolve)); }
+    archive.close();
     options.onStop?.();
   }
-  return { server, bridge, app, auth, stop, address: `http://127.0.0.1:${server.address().port}` };
+  return { server, proxyServer, bridge, app, auth, stop, address: `http://127.0.0.1:${server.address().port}` };
 }

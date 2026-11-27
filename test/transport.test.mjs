@@ -2,14 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { startGateway } from '../src/server.mjs';
+import { Auth } from '../src/auth.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
 import { writeAsar } from './helpers/asar-fixture.mjs';
 import { connectSocket } from './helpers/socket-client.mjs';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 100; i++) { const value = fn(); if (value) return value; await wait(10); } throw new Error('Condition timed out'); }
+async function availablePort() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port; }
 class Bridge extends EventEmitter {
   constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); }
   async connect() {}
@@ -105,4 +109,45 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   peer.close();
   await until(() => !bridge.ports.has(port));
   assert.equal((await connectSocket(url, headers)).status, 403, 'disconnected clients with writes cannot replay operations');
+});
+
+test('external proxy listener authenticates HTTP and WebSocket clients without granting local trust', async t => {
+  const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(work, 'proxy-transport-'));
+  const asarPath = path.join(dir, 'app.asar');
+  writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>' });
+  const settingsFile = path.join(dir, 'settings.json');
+  new Auth(settingsFile).setPassword('fixture-proxy-password');
+  const proxyPort = await availablePort();
+  const proxyOrigin = 'https://external.example:60237';
+  const bridge = new Bridge();
+  const gateway = await startGateway({ port: 0, bridge, settingsFile, metadataFile: path.join(dir, 'gateway.json'),
+    proxy: { enabled: true, origin: proxyOrigin, port: proxyPort }, app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
+  const peers = [];
+  t.after(async () => {
+    peers.forEach(peer => peer.close()); await gateway.stop();
+    if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const request = (pathname, { method = 'GET', headers = {}, body = '' } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port: proxyPort, path: pathname, method,
+      headers: { Host: 'external.example:60237', ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}), ...headers } }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk));
+      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject); if (body) req.write(body); req.end();
+  });
+  const login = await request('/api/login', { method: 'POST', headers: { Origin: proxyOrigin, 'Content-Type': 'application/json' }, body: '{"password":"fixture-proxy-password"}' });
+  assert.equal(login.status, 200);
+  assert.match(login.headers['set-cookie'][0], /; Secure$/);
+  const cookie = login.headers['set-cookie'][0].split(';')[0];
+  const page = await request('/codex/index.html', { headers: { Cookie: cookie } });
+  assert.equal(page.status, 200);
+  const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(page.body)[1]);
+  const socketUrl = `http://127.0.0.1:${proxyPort}/api/socket?clientId=${cfg.clientId}`;
+  const headers = { Host: 'external.example:60237', Cookie: cookie, Origin: proxyOrigin, 'Sec-WebSocket-Protocol': `c2w-v1.${cfg.csrf}` };
+  const peer = await connectSocket(socketUrl, headers); peers.push(peer);
+  assert.equal(peer.status, 101);
+  await until(() => peer.messages.some(value => value.type === 'connected'));
+  assert.equal((await connectSocket(socketUrl, { ...headers, Host: `127.0.0.1:${proxyPort}` })).status, 403);
 });

@@ -22,6 +22,10 @@ export class Auth {
     this.settings.network = { ...this.settings.network, lan: enabled };
     this.save();
   }
+  setProxy(value) {
+    this.settings.proxy = value;
+    this.save();
+  }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.settings, null, 2), { mode: 0o600 });
@@ -51,5 +55,5 @@ export class Auth {
     if (session) this.sessions.delete(id);
     return null;
   }
-  cookie(session) { return `c2w_session=${session.id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400`; }
+  cookie(session, secure = false) { return `c2w_session=${session.id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure ? '; Secure' : ''}`; }
 }

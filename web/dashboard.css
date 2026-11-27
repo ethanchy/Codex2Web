@@ -101,6 +101,17 @@ input { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--bo
 #addresses { min-width: 0; padding: 11px 14px; background: var(--soft); border: 1px solid var(--border); border-radius: 10px; align-self: stretch; }
 #addresses p { font-size: 11px; margin: 0 0 8px; }
 #addresses .address-placeholder { margin: 0; color: var(--hint); }
+.proxy-panel { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.proxy-panel > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.proxy-panel > summary::-webkit-details-marker { display: none; }
+.proxy-panel > summary > span:first-child { display: flex; align-items: baseline; gap: 8px; }
+.proxy-content { margin-top: 10px; }
+.proxy-content form { display: grid; gap: 7px; }
+.proxy-content form label:not(.network-consent) { margin-top: 3px; font-size: 11px; font-weight: 650; }
+.proxy-content input[type="url"], .proxy-content input[type="number"], .proxy-content input[type="password"] { width: 100%; }
+.proxy-target { display: flex; align-items: center; gap: 8px; margin: 10px 0; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--soft); font-size: 11px; }
+.proxy-target code { min-width: 0; overflow-wrap: anywhere; }
+.proxy-target button { margin-left: auto; }
 .address-list { max-height: min(48vh, 440px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; padding-right: 4px; }
 .address-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 5px 0; font: 12px/1.5 ui-monospace, Consolas, monospace; }
 .address-row + .address-row { border-top: 1px solid var(--border); }

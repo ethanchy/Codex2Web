@@ -82,6 +82,27 @@
         <div id="addresses"><p class="address-placeholder">开启后，这里会列出其他设备可用的访问地址。</p></div>
       </div>
       <p id="network-feedback" class="feedback" role="status" hidden></p>
+      <details id="proxy-panel" class="proxy-panel">
+        <summary><span><strong>外部代理／FRP</strong><span class="hint">独立远程入口</span></span><span id="proxy-state" class="badge muted">未启用</span></summary>
+        <div class="proxy-content">
+          <p class="hint">为 Sakura Frp 等 TCP 代理建立独立回环端口。该端口始终按远程设备处理，不授予本机管理权限。</p>
+          <form id="proxy-form">
+            <label for="proxy-origin">公网访问地址</label>
+            <input id="proxy-origin" type="url" maxlength="512" placeholder="https://节点或域名:远程端口">
+            <label for="proxy-port">本地专用代理端口</label>
+            <input id="proxy-port" type="number" min="1024" max="65535" value="4240">
+            <div id="proxy-password-fields">
+              <label for="proxy-password">访问密码</label>
+              <input id="proxy-password" type="password" minlength="10" maxlength="256" autocomplete="new-password" placeholder="至少 10 个字符">
+            </div>
+            <label id="proxy-consent-fields" class="network-consent" for="proxy-consent"><input id="proxy-consent" type="checkbox"><span>我会让代理转发到下方专用端口，并已在代理侧启用 HTTPS、访问认证或其他适当保护。</span></label>
+            <button id="proxy-toggle" class="secondary" type="submit" disabled>检测中</button>
+          </form>
+          <div id="proxy-target" class="proxy-target" hidden><span>Sakura Frp 本地目标</span><code id="proxy-target-value" translate="no">127.0.0.1:4240</code><button id="proxy-target-copy" class="text-button" type="button">复制</button></div>
+          <p class="hint">不要把公网隧道继续指向管理员入口 4237；公网地址必须与浏览器实际打开的协议、域名和端口完全一致。</p>
+          <p id="proxy-feedback" class="feedback" role="status" hidden></p>
+        </div>
+      </details>
     </aside>
   </div>
 </main>

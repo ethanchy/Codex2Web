@@ -2,12 +2,15 @@ let csrf = '';
 let current;
 let busy = false;
 let networkBusy = false;
+let proxyBusy = false;
 let closed = false;
 let statusRequest;
 let gatewayOffline = false;
 let requestedLan;
+let requestedProxy;
 let storageState, storageRequest, cacheBusy = false;
 let addressState = '';
+let proxyFormState = '';
 const $ = selector => document.querySelector(selector);
 const feedback = (selector, message) => { $(selector).textContent = message; $(selector).hidden = !message; };
 class GatewayUnavailable extends Error {}
@@ -36,7 +39,7 @@ function unavailable(error) {
     : '检查与主电脑的网络连接，并在主电脑重开 Codex2Web。';
   $('#app-action').hidden = true;
   $('#open-workspace').hidden = true;
-  for (const selector of ['#password', '#network-consent', '#network-toggle', '#stop-open', '#connect', '#cache-open', '#cache-confirm']) $(selector).disabled = true;
+  for (const selector of ['#password', '#network-consent', '#network-toggle', '#proxy-origin', '#proxy-port', '#proxy-password', '#proxy-consent', '#proxy-toggle', '#stop-open', '#connect', '#cache-open', '#cache-confirm']) $(selector).disabled = true;
   feedback('#action-message', error.message + ' 操作未自动重试。');
 }
 async function post(url, body = {}) {
@@ -103,6 +106,31 @@ function render(data) {
   }
   if (requestedLan !== undefined && !data.networkChanging && data.lan === requestedLan) { feedback('#network-feedback', ''); requestedLan = undefined; }
   if (data.networkError) feedback('#network-feedback', data.networkError);
+  const proxy = data.proxy || { enabled: false, changing: false, error: '', origin: '', port: 4240, target: '127.0.0.1:4240' };
+  $('#proxy-panel').hidden = !data.local;
+  $('#proxy-form').hidden = !data.local;
+  $('#proxy-state').textContent = proxy.changing ? '切换中' : proxy.enabled ? '已启用' : '未启用';
+  $('#proxy-state').className = `badge ${proxy.enabled ? '' : 'muted'}`;
+  const nextProxyFormState = JSON.stringify([proxy.enabled, proxy.origin || '', proxy.port || 4240]);
+  if (nextProxyFormState !== proxyFormState) {
+    proxyFormState = nextProxyFormState;
+    $('#proxy-origin').value = proxy.origin || '';
+    $('#proxy-port').value = String(proxy.port || 4240);
+  }
+  $('#proxy-origin').disabled = proxy.enabled || proxyBusy || proxy.changing;
+  $('#proxy-port').disabled = proxy.enabled || proxyBusy || proxy.changing;
+  $('#proxy-password-fields').hidden = proxy.enabled || data.passwordConfigured;
+  $('#proxy-password').required = !proxy.enabled && !data.passwordConfigured;
+  $('#proxy-password').disabled = proxy.enabled || data.passwordConfigured || proxyBusy || proxy.changing;
+  $('#proxy-consent-fields').hidden = proxy.enabled;
+  $('#proxy-consent').required = !proxy.enabled;
+  $('#proxy-consent').disabled = proxy.enabled || proxyBusy || proxy.changing;
+  $('#proxy-toggle').disabled = proxyBusy || proxy.changing;
+  $('#proxy-toggle').textContent = proxy.changing ? '切换中…' : proxy.enabled ? '关闭外部代理' : '保存并启用外部代理';
+  $('#proxy-target').hidden = !data.local;
+  $('#proxy-target-value').textContent = `127.0.0.1:${$('#proxy-port').value || 4240}`;
+  if (requestedProxy !== undefined && !proxy.changing && proxy.enabled === requestedProxy) { feedback('#proxy-feedback', ''); requestedProxy = undefined; }
+  if (proxy.error) feedback('#proxy-feedback', proxy.error);
   const performanceInfo = (data.performance || []).map(item => `网页传输 ${item.transport} · 待处理 ${item.pending}\n最近网页等待 ${Math.round(item.lastBrowserQueueMs)} ms · 网关排队 ${Math.round(item.lastQueueMs)} ms · App 转交 ${Math.round(item.lastBridgeMs)} ms`).join('\n');
   const terminal = $('#diagnostics');
   const scrollTop = terminal.scrollTop || 0;
@@ -204,6 +232,27 @@ $('#access-form').onsubmit = async event => {
     feedback('#network-feedback', enabled ? '正在开启…' : '正在关闭…');
   } catch (error) { requestedLan = undefined; if (error instanceof GatewayUnavailable) unavailable(error); else feedback('#network-feedback', error.message); }
   finally { networkBusy = false; await status().catch(() => {}); }
+};
+$('#proxy-port').oninput = () => { $('#proxy-target-value').textContent = `127.0.0.1:${$('#proxy-port').value || 4240}`; };
+$('#proxy-target-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#proxy-target-value').textContent); $('#proxy-target-copy').textContent = '已复制'; }
+  catch { feedback('#proxy-feedback', '请选中地址复制。'); }
+};
+$('#proxy-form').onsubmit = async event => {
+  event.preventDefault(); if (proxyBusy) return;
+  const enabled = !current.proxy.enabled;
+  if (enabled && !$('#proxy-consent').checked) { feedback('#proxy-feedback', '请先确认外部代理安全提示。'); return; }
+  proxyBusy = true; render(current); feedback('#proxy-feedback', '正在保存…');
+  try {
+    if (enabled && !current.passwordConfigured) {
+      await post('/api/password', { password: $('#proxy-password').value }); $('#proxy-password').value = '';
+    }
+    await post('/api/proxy', enabled ? { enabled: true, authorized: $('#proxy-consent').checked,
+      origin: $('#proxy-origin').value.trim(), port: Number($('#proxy-port').value) } : { enabled: false });
+    requestedProxy = enabled;
+    feedback('#proxy-feedback', enabled ? '正在开启…' : '正在关闭…');
+  } catch (error) { requestedProxy = undefined; if (error instanceof GatewayUnavailable) unavailable(error); else feedback('#proxy-feedback', error.message); }
+  finally { proxyBusy = false; await status().catch(() => {}); }
 };
 $('#stop-open').onclick = () => $('#stop-dialog').showModal();
 $('#storage-refresh').onclick = () => { feedback('#storage-feedback', ''); return storageStatus(true); };

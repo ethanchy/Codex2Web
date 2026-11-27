@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { AppLifecycle, runningProcesses } from '../src/app-lifecycle.mjs';
 import { Auth } from '../src/auth.mjs';
@@ -11,6 +12,13 @@ import { startGateway } from '../src/server.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
 
 const executable = path.resolve(PROJECT_ROOT, 'work', 'fake-app', 'ChatGPT.exe');
+async function availablePort() {
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
 test('Windows process query treats an exited App as an empty list and permits launch', { skip: process.platform !== 'win32' }, async () => {
   let launches = 0;
   const listRunning = () => runningProcesses({ names: ['Codex2Web_NoSuchProcess_Regression'] });
@@ -93,6 +101,8 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   const asarPath = path.join(dir, 'app.asar');
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>' });
   const settingsFile = path.join(dir, 'settings.json');
+  const proxyPort = await availablePort();
+  const proxyOrigin = 'http://external.example:60237';
   let starts = 0;
   let interfaces = { ethernet: [{ address: '192.168.1.20', internal: false }] };
   const options = {
@@ -125,6 +135,14 @@ test('one interface manages App launch, guarded LAN switching and persistent set
     });
     req.on('error', reject);
   });
+  const proxyRequest = (pathname = '/', { method = 'GET', host = 'external.example:60237', headers = {}, body = '' } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port: proxyPort, path: pathname, method,
+      headers: { Host: host, ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}), ...headers } }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk));
+      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject); if (body) req.write(body); req.end();
+  });
   const packageVersion = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version;
   assert.equal((await status()).gatewayVersion, packageVersion);
   assert.equal((await (await fetch(`${gateway.address}/api/health`)).json()).version, packageVersion);
@@ -137,6 +155,31 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   assert.equal((await post('/api/network', { enabled: true }, remoteCredentials)).status, 403);
   assert.equal((await post('/api/network', { enabled: true })).status, 400);
   assert.equal((await post('/api/password', { password: 'fixture-only-password' })).status, 200);
+  assert.equal((await post('/api/proxy', { enabled: true, origin: proxyOrigin, port: proxyPort }, remoteCredentials)).status, 403);
+  assert.equal((await post('/api/proxy', { enabled: true, origin: proxyOrigin, port: proxyPort })).status, 400);
+  assert.equal((await post('/api/proxy', { enabled: true, authorized: true, origin: proxyOrigin, port: proxyPort })).status, 202);
+  await until(async () => (await status()).proxy.enabled === true);
+  assert.equal(gateway.proxyServer.address().address, '127.0.0.1');
+  assert.equal(gateway.proxyServer.address().port, proxyPort);
+  const proxyRoot = await proxyRequest();
+  assert.equal(proxyRoot.status, 200);
+  assert.match(proxyRoot.body, /连接主电脑/);
+  assert.equal(proxyRoot.headers['set-cookie'], undefined, 'external proxy never receives an automatic local session');
+  assert.equal((await proxyRequest('/', { host: `127.0.0.1:${proxyPort}` })).status, 403, 'external listener rejects a forged local Host');
+  const login = await proxyRequest('/api/login', { method: 'POST', headers: { Origin: proxyOrigin, 'Content-Type': 'application/json' }, body: '{"password":"fixture-only-password"}' });
+  assert.equal(login.status, 200);
+  const proxyCookie = login.headers['set-cookie'][0].split(';')[0];
+  const proxyStatus = await proxyRequest('/api/status', { headers: { Cookie: proxyCookie } });
+  assert.equal(proxyStatus.status, 200);
+  const proxyState = JSON.parse(proxyStatus.body);
+  assert.equal(proxyState.local, false);
+  assert.equal(proxyState.proxy.target, undefined);
+  const proxyShutdown = await proxyRequest('/api/shutdown', { method: 'POST', headers: { Cookie: proxyCookie, Origin: proxyOrigin,
+    'X-C2W-CSRF': proxyState.csrf, 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(proxyShutdown.status, 403);
+  assert.equal((await post('/api/proxy', { enabled: false })).status, 202);
+  await until(async () => (await status()).proxy.enabled === false);
+  assert.equal(new Auth(settingsFile).settings.proxy.enabled, false);
   assert.equal((await post('/api/network', { enabled: true })).status, 400);
   assert.equal((await post('/api/network', { enabled: true, authorized: 'true' })).status, 400);
   assert.equal((await status()).lan, false);
