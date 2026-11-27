@@ -97,6 +97,12 @@ The public protocol, host, and port must exactly match the browser address bar o
 
 At viewport widths up to 700px, the official **Hide sidebar** button collapses both the projects / chats sidebar and the leftmost application navigation rail, leaving the full width for chat content. The same top button remains visible and restores the sidebar on the next click. Desktop widths and the official desktop app are unchanged.
 
+### Browser attachments
+
+Codex2Web handles the workspace add button and offers **Choose files** and **Choose folder**. The picker belongs to the current browser device: a phone selects phone files, and another computer selects files from that computer, rather than opening the host desktop app's native dialog.
+
+Selected content is uploaded to `.codex2web/attachments/` on the host and then passed to the official editor as a local temporary path. Folder selection uploads the file collection returned by the browser; availability and folder-picking behavior depend on browser directory-picker support. Uploaded attachments are not removed by **Clear cache**.
+
 ## Project comparison
 
 The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) and [RyensX/OpenCodex](https://github.com/RyensX/OpenCodex). This compares their documented approaches, not performance benchmarks.

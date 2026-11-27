@@ -105,4 +105,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 移动网页通过官方侧栏按钮的 `aria-label` 判断展开状态，并以“应用导航／App navigation”向上定位完整的 `.app-shell-left-panel`。在宽度不超过 700px 时，官方侧栏进入收起状态会移除整个 ASIDE flex 项，使主内容从保留侧栏列宽改为占满视口；按钮位于 ASIDE 外，始终保留为恢复入口。监听使用可在后台标签页运行的去重定时器，不依赖可能被节流暂停的 `requestAnimationFrame`。所有标记和 CSS 只注入浏览器响应，不进入桌面 App。
 
+网页附件入口在捕获阶段拦截官方“添加文件等内容／Add files”按钮，阻止它向桌面 App 打开原生文件对话框。网页菜单创建普通多文件 input 或带 `webkitdirectory` 的目录 input；现有 change 适配先上传文件并记录 `File → 主机临时路径`，随后用带同一 File 对象的标准 drop 事件进入官方编辑器。这样官方代码继续通过 `getPathForFile()` 取得可供 App Host 使用的本地路径。
+
 更多限制见 [compatibility.md](compatibility.md)。
