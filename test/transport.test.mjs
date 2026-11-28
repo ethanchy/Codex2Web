@@ -60,6 +60,7 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   }
   const a = await page(), b = await page();
   assert.ok(a.html.includes('/codex/_v/fixture-hash/'));
+  assert.match(a.html, /touch-focus\.js\?v=/);
   assert.match(a.html, /side-chat-sync\.js\?v=/);
   assert.notEqual(a.cfg.clientId, b.cfg.clientId);
   const url = `${gateway.address}/api/socket?clientId=${a.cfg.clientId}&compression=gzip`;

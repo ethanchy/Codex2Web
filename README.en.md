@@ -97,6 +97,10 @@ The public protocol, host, and port must exactly match the browser address bar o
 
 At viewport widths up to 700px, the official **Hide sidebar** button collapses both the projects / chats sidebar and the leftmost application navigation rail, leaving the full width for chat content. The same top button remains visible and restores the sidebar on the next click. Desktop widths and the official desktop app are unchanged.
 
+### Touch input focus
+
+In browsers whose primary pointer is coarse and does not support hover, initial load, conversation switching / creation, and sidebar expansion no longer focus the chat composer automatically, avoiding an unwanted phone or tablet keyboard. Directly touching the composer still focuses it. External-keyboard intent, other inputs, mouse devices, and the official desktop app remain unchanged.
+
 ### Browser attachments
 
 Codex2Web handles the workspace add button and offers **Choose files** and **Choose folder**. The picker belongs to the current browser device: a phone selects phone files, and another computer selects files from that computer, rather than opening the host desktop app's native dialog.
