@@ -307,7 +307,9 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));document.querySelector("#fixture-sidebar-toggle").click();document.querySelector("#fixture-touch-composer").focus()');
   assert.notEqual(await client.evaluate('document.activeElement?.id'), 'fixture-touch-composer', 'sidebar navigation must close and suppress the touch composer');
   await client.evaluate('document.querySelector("#fixture-touch-search").focus()');
-  assert.equal(await client.evaluate('document.activeElement?.id'), 'fixture-touch-search', 'other inputs remain focusable');
+  assert.notEqual(await client.evaluate('document.activeElement?.id'), 'fixture-touch-search', 'sidebar search must not autofocus after navigation');
+  await client.evaluate('document.querySelector("#fixture-touch-search").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));document.querySelector("#fixture-touch-search").focus()');
+  assert.equal(await client.evaluate('document.activeElement?.id'), 'fixture-touch-search', 'direct touch must focus sidebar search');
   await client.evaluate('document.querySelector("#fixture-touch-composer").remove();document.querySelector("#fixture-touch-search").remove()');
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: false });
   await client.command('Emulation.clearDeviceMetricsOverride');

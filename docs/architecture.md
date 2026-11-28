@@ -113,6 +113,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 浏览器提交的侧聊状态经过深度、节点数、数组、字符串、对象键和总字节限制后才允许驱动桌面 renderer。接收端只在当前 RouteScope 与父会话键完全一致时应用；否则排队到对应会话出现。官方模块或 React 结构不兼容时适配器保持停用，不影响基础 bridge。
 
-触屏焦点保护在官方模块执行前安装，但只拦截同时带 `data-codex-composer`、`data-virtualkeyboard` 和 `contenteditable=true` 的主 composer。它仅在 `(pointer: coarse) and (hover: none)` 时生效：路由／侧栏操作和 composer 重新挂载会短暂屏蔽程序化 `focus()`；直接触摸输入区域或键盘输入会建立显式意图窗口并放行。捕获阶段的 `focusin` 只作为未经过 DOM `focus()` 的后备清理，其他输入控件不进入该规则。
+触屏焦点保护在官方模块执行前安装。它识别官方主 composer 的语义属性，并覆盖标准的文字／搜索输入、textarea 与 textbox contenteditable；文件、复选、按钮和 range 不进入规则。保护在 `(pointer: coarse) and (hover: none)` 时生效，并以“窄屏且 `maxTouchPoints > 0`”兼容媒体查询不完整的移动浏览器。路由／侧栏操作和文字输入控件重新挂载会短暂屏蔽程序化 `focus()`；直接触摸输入区域或键盘输入会建立显式意图窗口并放行。捕获阶段的 `focusin` 只作为未经过 DOM `focus()` 的后备清理。
 
 更多限制见 [compatibility.md](compatibility.md)。

@@ -3,14 +3,17 @@
   const composerSelector = '[data-codex-composer="true"][data-virtualkeyboard="true"][contenteditable="true"]';
   const composerSurfaceSelector = '[data-composer-input-layout],[data-rich-text-layout]';
   const touchMedia = matchMedia('(pointer: coarse) and (hover: none)');
+  const compactMedia = matchMedia('(max-width: 1024px)');
+  const textEntrySelector = `${composerSelector},textarea,input:not([type]),input[type="text"],input[type="search"],input[type="url"],input[type="email"],input[type="tel"],input[type="number"],input[type="password"],[contenteditable="true"][role="textbox"],[role="searchbox"]`;
   const focusDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'focus');
   const nativeFocus = focusDescriptor?.value || HTMLElement.prototype.focus;
-  let suppressUntil = Number.POSITIVE_INFINITY, allowUntil = 0, lastComposer = null, stopped = false;
-  let suppressions = 0, observer = null;
+  let suppressUntil = Number.POSITIVE_INFINITY, allowUntil = 0, stopped = false;
+  let suppressions = 0, observer = null, targetCount = 0;
+  const seenTargets = new WeakSet();
   const clock = () => performance.now();
-  const touchMode = () => touchMedia.matches;
-  const isComposer = element => element instanceof HTMLElement && element.matches(composerSelector);
-  const closestComposer = element => element instanceof Element ? element.closest(composerSelector) : null;
+  const touchMode = () => touchMedia.matches || Number(navigator.maxTouchPoints || 0) > 0 && compactMedia.matches;
+  const isTextEntry = element => element instanceof HTMLElement && element.matches(textEntrySelector);
+  const closestTextEntry = element => element instanceof Element ? element.closest(textEntrySelector) : null;
 
   function arm(milliseconds = 1600) {
     if (!touchMode()) return;
@@ -19,7 +22,7 @@
   function allow(milliseconds = 1400) { allowUntil = Math.max(allowUntil, clock() + milliseconds); }
   function shouldSuppress(element) {
     const now = clock();
-    return touchMode() && isComposer(element) && now < suppressUntil && now >= allowUntil;
+    return touchMode() && isTextEntry(element) && now < suppressUntil && now >= allowUntil;
   }
   function guardedFocus(...args) {
     if (shouldSuppress(this)) { suppressions++; return; }
@@ -39,12 +42,12 @@
   }
   function pointerDown(event) {
     if (!touchMode()) return;
-    if (closestComposer(event.target) || event.target instanceof Element && event.target.closest(composerSurfaceSelector)) { allow(); return; }
+    if (closestTextEntry(event.target) || event.target instanceof Element && event.target.closest(composerSurfaceSelector)) { allow(); return; }
     const active = document.activeElement;
     if (isNavigationAction(event.target)) {
       arm(2400);
-      if (isComposer(active)) active.blur();
-    } else if (!isComposer(active)) arm();
+      if (isTextEntry(active)) active.blur();
+    } else if (!isTextEntry(active)) arm();
   }
   function keyDown(event) {
     if (!touchMode() || event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
@@ -57,12 +60,14 @@
       if (!stopped && document.activeElement === target && shouldSuppress(target)) { suppressions++; target.blur(); }
     });
   }
-  function scanComposer() {
+  function scanFocusTargets() {
     if (stopped) return;
-    const composer = document.querySelector(composerSelector);
-    if (composer === lastComposer) return;
-    lastComposer = composer;
-    if (!composer) return;
+    let added = false;
+    for (const target of document.querySelectorAll(textEntrySelector)) {
+      if (seenTargets.has(target)) continue;
+      seenTargets.add(target); targetCount++; added = true;
+    }
+    if (!added) return;
     if (suppressUntil === Number.POSITIVE_INFINITY) suppressUntil = clock() + 2200;
     else arm(2000);
   }
@@ -71,15 +76,15 @@
     document.addEventListener('pointerdown', pointerDown, true);
     document.addEventListener('keydown', keyDown, true);
     document.addEventListener('focusin', focusIn, true);
-    observer = new MutationObserver(scanComposer);
+    observer = new MutationObserver(scanFocusTargets);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['contenteditable', 'data-codex-composer', 'data-virtualkeyboard'] });
-    scanComposer();
+      attributeFilter: ['contenteditable', 'data-codex-composer', 'data-virtualkeyboard', 'role', 'type'] });
+    scanFocusTargets();
   }
   if (document.body) start(); else addEventListener('DOMContentLoaded', start, { once: true });
 
   globalThis.__C2W_TOUCH_FOCUS__ = {
-    inspect: () => ({ active: touchMode(), allowUntil, composer: Boolean(lastComposer), suppressions, suppressUntil }),
+    inspect: () => ({ active: touchMode(), allowUntil, composer: Boolean(document.querySelector(composerSelector)), suppressions, suppressUntil, targets: targetCount }),
     stop() {
       if (stopped) return;
       stopped = true; observer?.disconnect(); observer = null;
