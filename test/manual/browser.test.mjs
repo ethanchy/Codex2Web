@@ -319,6 +319,10 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.evaluate('(()=>{const range=document.querySelector("#codex2web-width-panel input[type=range]");range.value="900";range.dispatchEvent(new Event("input",{bubbles:true}));})()');
   await until(() => client.evaluate('document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")==="900px"&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===900'));
   assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), '900');
+  await client.evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
+  assert.equal(await client.evaluate('(()=>{const button=document.querySelector("#fixture-width-layout .codex2web-width-button");return !button.classList.contains("active")&&!button.hasAttribute("aria-pressed")&&!document.querySelector("#codex2web-width-panel")})()'), true, 'the width button highlight clears when its panel closes');
+  await client.evaluate('document.querySelector("#fixture-width-layout .codex2web-width-button").click()');
+  await until(() => client.evaluate('Boolean(document.querySelector("#codex2web-width-panel"))'));
   await client.evaluate('[...document.querySelectorAll("#codex2web-width-panel button")].find(button=>/^(自动|Auto)$/.test(button.textContent)).click()');
   await until(() => client.evaluate('document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")==="100%"&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===1160'));
   assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), 'auto');

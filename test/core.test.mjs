@@ -34,6 +34,13 @@ test('preload discovery keeps JavaScript names distinct from IPC channels', () =
   assert.equal(methods.connectGitWorker.channel, 'codex_desktop:connect-git-worker');
   assert.equal(methods.acknowledgeChunkedMessage.mode, 'send');
 });
+test('conversation width highlight follows the open panel rather than a saved width', () => {
+  const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
+  const css = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'mobile.css'), 'utf8');
+  assert.doesNotMatch(bridge, /codex2web-width-button[^\n]*classList\.toggle\(['"]active/);
+  assert.doesNotMatch(css, /\.codex2web-width-button\.active/);
+  assert.match(css, /\.codex2web-width-button\[aria-pressed=["']true["']\]/);
+});
 test('wire format preserves typed arrays, large integers and undefined values', () => {
   const input = { data: new Uint8Array([0, 1, 255]), large: 9999999999999999999n, missing: undefined, nested: [undefined, new Int16Array([-8, 30])] };
   const result = decode(JSON.parse(JSON.stringify(encode(input))));

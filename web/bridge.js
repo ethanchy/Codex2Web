@@ -507,7 +507,7 @@
         button.onclick = event => { event.preventDefault(); event.stopPropagation(); openConversationWidthPanel(button); };
         header.append(button);
       }
-      button.hidden = !adjustable; button.classList.toggle('active', Boolean(conversationWidth));
+      button.hidden = !adjustable;
     }
     if (![...document.querySelectorAll('.codex2web-width-button')].some(button => !button.hidden)) closeConversationWidthPanel();
   }
