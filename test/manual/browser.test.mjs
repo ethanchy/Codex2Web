@@ -294,6 +294,25 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
+  await t.test('tablet summary and tabs remain separate when the native titlebar anchor cannot resolve', async () => {
+    await client.command('Emulation.setDeviceMetricsOverride', { width: 1123, height: 700, deviceScaleFactor: 2, mobile: false });
+    await client.evaluate(`document.body.insertAdjacentHTML('beforeend', '<section id="fixture-titlebar" data-app-shell-titlebar style="position:fixed;inset:0 0 auto;height:42px;z-index:10000"><div data-app-shell-main-titlebar class="me-[anchor-size(--titlebar-end-controls_inline)]" style="position:absolute;inset:0;display:flex;justify-content:end"><button id="fixture-summary">Summary</button></div><div data-app-shell-header-slot="end" style="position:absolute;inset-inline-end:0"><button id="fixture-tabs" class="[anchor-name:--titlebar-end-controls]" style="anchor-name:none;width:41px;height:42px">Tabs</button></div></section>')`);
+    const hasSeparateTargets = () => client.evaluate(`(() => {
+      const summary = document.querySelector('#fixture-summary'), tabs = document.querySelector('#fixture-tabs');
+      const a = summary.getBoundingClientRect(), b = tabs.getBoundingClientRect();
+      return a.right <= b.left && document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2) === summary
+        && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === tabs;
+    })()`);
+    try {
+      await until(hasSeparateTargets);
+      await client.evaluate("document.querySelector('#fixture-tabs').style.width = '80px'");
+      await until(hasSeparateTargets);
+      await client.evaluate("document.querySelector('#fixture-tabs').remove()");
+      await until(() => client.evaluate("getComputedStyle(document.querySelector('#fixture-summary').parentElement).marginInlineEnd === '0px'"));
+    } finally {
+      await client.evaluate("document.querySelector('#fixture-titlebar').remove()");
+    }
+  });
   await client.command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await client.evaluate('window.installMobileSidebarFixture();document.querySelector("#fixture-sidebar-toggle").click()');
@@ -371,7 +390,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('!document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===640'));
   assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), null);
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 10, configuration: 'mobile' });
-  await until(() => client.evaluate('document.querySelector("#fixture-width-layout .codex2web-width-button").hidden'));
+  await until(() => client.evaluate('matchMedia("(pointer: coarse)").matches && !document.querySelector("#fixture-width-layout .codex2web-width-button").hidden'));
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: false });
   await until(() => client.evaluate('!document.querySelector("#fixture-width-layout .codex2web-width-button").hidden'));
   await client.evaluate('document.querySelector("#fixture-width-layout").remove();document.querySelector("#codex2web-width-panel")?.remove()');
