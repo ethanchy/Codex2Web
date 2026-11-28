@@ -320,7 +320,11 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")==="900px"&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===900'));
   assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), '900');
   await client.evaluate('[...document.querySelectorAll("#codex2web-width-panel button")].find(button=>/^(自动|Auto)$/.test(button.textContent)).click()');
+  await until(() => client.evaluate('document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")==="100%"&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===1160'));
+  assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), 'auto');
+  await client.evaluate('document.querySelector("#codex2web-width-panel .codex2web-width-presets button:nth-last-child(2)").click()');
   await until(() => client.evaluate('!document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===640'));
+  assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), null);
   await client.evaluate('document.querySelector("#fixture-width-layout").remove();document.querySelector("#codex2web-width-panel")?.remove()');
   await client.command('Emulation.clearDeviceMetricsOverride');
   assert.equal(await client.evaluate('window.opener === null'), true);

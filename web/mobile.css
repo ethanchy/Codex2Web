@@ -62,9 +62,20 @@ body {
   border-radius: 8px;
   background: transparent;
   color: currentColor;
-  font: 19px/1 system-ui;
   cursor: pointer;
   opacity: .72;
+  padding: 7px;
+}
+
+.codex2web-width-button svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .codex2web-width-button:hover,

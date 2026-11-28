@@ -394,9 +394,17 @@
   const conversationWidthKey = 'codex2web.conversationWidth';
   const conversationWidthText = (chinese, english) => (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh') ? chinese : english;
   let conversationWidthTimer, conversationWidthPanel;
-  let conversationWidth = (() => { try { const value = Number(localStorage.getItem(conversationWidthKey)); return value >= 480 && value <= 1600 ? value : null; } catch { return null; } })();
+  let conversationWidth = (() => {
+    try {
+      const saved = localStorage.getItem(conversationWidthKey);
+      if (saved === 'auto') return 'auto';
+      const value = Number(saved);
+      return value >= 480 && value <= 1600 ? value : null;
+    } catch { return null; }
+  })();
   function applyConversationWidth() {
-    if (conversationWidth) document.documentElement.style.setProperty('--thread-content-responsive-max-width', `${conversationWidth}px`);
+    if (conversationWidth === 'auto') document.documentElement.style.setProperty('--thread-content-responsive-max-width', '100%');
+    else if (conversationWidth) document.documentElement.style.setProperty('--thread-content-responsive-max-width', `${conversationWidth}px`);
     else document.documentElement.style.removeProperty('--thread-content-responsive-max-width');
     document.documentElement.toggleAttribute('data-c2w-conversation-width', Boolean(conversationWidth));
   }
@@ -436,24 +444,33 @@
     const layouts = conversationLayouts(), header = anchor.parentElement, layout = layoutForHeader(header, layouts);
     const available = Math.max(640, header?.getBoundingClientRect().width || layout?.width || 720);
     const max = Math.max(520, Math.min(1600, Math.floor(available - 24)));
-    const current = Math.max(480, Math.min(max, conversationWidth || Math.round(layout?.width || 720)));
+    const current = Math.max(480, Math.min(max, typeof conversationWidth === 'number' ? conversationWidth : Math.round(layout?.width || 720)));
     const panel = document.createElement('div'); panel.id = 'codex2web-width-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', conversationWidthText('调整对话宽度', 'Adjust conversation width'));
     const heading = document.createElement('div'); heading.className = 'codex2web-width-heading';
     const title = document.createElement('strong'); title.textContent = conversationWidthText('对话宽度', 'Conversation width');
-    const output = document.createElement('output'); output.textContent = conversationWidth ? `${current}px` : `${conversationWidthText('自动', 'Auto')} · ${current}px`;
+    const output = document.createElement('output');
+    output.textContent = conversationWidth === 'auto' ? `${conversationWidthText('自动', 'Auto')} · ${current}px` : conversationWidth ? `${current}px` : `${conversationWidthText('标准', 'Standard')} · ${current}px`;
     heading.append(title, output);
     const range = document.createElement('input'); range.type = 'range'; range.min = '480'; range.max = String(max); range.step = '20'; range.value = String(current); range.setAttribute('aria-label', conversationWidthText('对话宽度', 'Conversation width'));
     range.oninput = () => { output.textContent = `${range.value}px`; saveConversationWidth(Number(range.value)); };
     const presets = document.createElement('div'); presets.className = 'codex2web-width-presets';
-    for (const [label, value] of [[conversationWidthText('窄', 'Narrow'), 640], [conversationWidthText('标准', 'Standard'), 800], [conversationWidthText('宽', 'Wide'), 1000]]) {
+    for (const [label, value] of [[conversationWidthText('窄', 'Narrow'), 640], [conversationWidthText('宽', 'Wide'), 1000]]) {
       if (value > max) continue;
       const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
       button.onclick = () => { range.value = String(value); output.textContent = `${value}px`; saveConversationWidth(value); };
       presets.append(button);
     }
+    const standard = document.createElement('button'); standard.type = 'button'; standard.textContent = conversationWidthText('标准', 'Standard');
+    standard.onclick = () => {
+      saveConversationWidth(null);
+      requestAnimationFrame(() => { const width = Math.round(layoutForHeader(header, conversationLayouts())?.width || current); range.value = String(Math.max(480, Math.min(max, width))); output.textContent = `${conversationWidthText('标准', 'Standard')} · ${width}px`; });
+    };
     const automatic = document.createElement('button'); automatic.type = 'button'; automatic.textContent = conversationWidthText('自动', 'Auto');
-    automatic.onclick = () => { saveConversationWidth(null); output.textContent = `${conversationWidthText('自动', 'Auto')} · ${Math.round(layoutForHeader(header, conversationLayouts())?.width || current)}px`; };
-    presets.append(automatic); panel.append(heading, range, presets); document.body.append(panel); conversationWidthPanel = panel;
+    automatic.onclick = () => {
+      saveConversationWidth('auto');
+      requestAnimationFrame(() => { const width = Math.round(layoutForHeader(header, conversationLayouts())?.width || current); range.value = String(Math.max(480, Math.min(max, width))); output.textContent = `${conversationWidthText('自动', 'Auto')} · ${width}px`; });
+    };
+    presets.append(standard, automatic); panel.append(heading, range, presets); document.body.append(panel); conversationWidthPanel = panel;
     anchor.setAttribute('aria-pressed', 'true');
     const rect = anchor.getBoundingClientRect(); panel.style.top = `${Math.min(innerHeight - panel.offsetHeight - 8, rect.bottom + 6)}px`;
     panel.style.left = `${Math.max(8, Math.min(rect.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 8))}px`;
@@ -469,7 +486,8 @@
       if (!button) {
         button = document.createElement('button'); button.type = 'button'; button.className = 'codex2web-width-button';
         const label = conversationWidthText('调整对话宽度', 'Adjust conversation width');
-        button.setAttribute('aria-label', label); button.title = label; button.textContent = '↔';
+        button.setAttribute('aria-label', label); button.title = label;
+        button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 7 3 12l5 5M3 12h18M16 7l5 5-5 5"/></svg>';
         button.onclick = event => { event.preventDefault(); event.stopPropagation(); openConversationWidthPanel(button); };
         header.append(button);
       }

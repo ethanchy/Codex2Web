@@ -105,9 +105,9 @@ Selected content is uploaded to `.codex2web/attachments/` on the host and then p
 
 ### Wide-screen conversation width
 
-When the viewport is at least 900px wide and the current pane is meaningfully wider than its conversation column, a `↔` button appears in the chat toolbar. It opens a slider plus Narrow / Standard / Wide / Auto presets that adjust the shared width used by messages, code blocks, and the composer. The range is bounded by the current pane, up to 1600px.
+When the viewport is at least 900px wide and the current pane is meaningfully wider than its conversation column, a width control appears in the chat toolbar. It opens a slider plus Narrow / Standard / Wide / Auto presets that adjust the shared width used by messages, code blocks, and the composer. The range is bounded by the current pane, up to 1600px.
 
-The choice is stored in the current browser. **Auto** removes the override and restores the official responsive width. Split views are evaluated per pane; mobile layouts and the official desktop app are unchanged.
+The choice is stored in the current browser. **Standard** removes the override and restores the official responsive width, while **Auto** continuously fills the available width of the current pane. Split views are evaluated per pane; mobile layouts and the official desktop app are unchanged.
 
 ## Project comparison
 
