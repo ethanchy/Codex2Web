@@ -367,7 +367,7 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
-  let mobileSidebarTimer;
+  let mobileSidebarTimer, mobileLeftCloseButton;
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -378,10 +378,41 @@
   function findSidebarToggle() {
     return [...document.querySelectorAll('button,[role="button"]')].find(element => sidebarToggleState(element));
   }
+  function isSidebarConversationNavigation(target, panel) {
+    const action = target instanceof Element ? target.closest('button,a,[role="button"],[role="link"]') : null;
+    if (!action || !panel?.contains(action)) return false;
+    if (action.getAttribute('data-interactive-row-button') === 'true') return true;
+    const label = sidebarLabel(action);
+    return /^(?:新聊天|new chat)$/i.test(label) || /(?:开始新聊天|start new chat)$/i.test(label);
+  }
+  function syncMobileLeftClose(open) {
+    if (!open) { mobileLeftCloseButton?.remove(); mobileLeftCloseButton = null; return; }
+    if (mobileLeftCloseButton?.isConnected) return;
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'codex2web-mobile-panel-close';
+    const chinese = (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh');
+    const label = chinese ? '关闭导航面板' : 'Close navigation panel'; button.setAttribute('aria-label', label); button.title = label;
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>';
+    button.onclick = event => { event.preventDefault(); event.stopPropagation(); findSidebarToggle()?.click(); };
+    document.body.append(button); mobileLeftCloseButton = button;
+  }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;
     const toggle = findSidebarToggle();
     const navigation = document.querySelector('[aria-label="应用导航"],[aria-label="App navigation"]');
+    const frame = document.querySelector('[data-app-shell-frame]');
+    const workspaceRow = frame?.querySelector('[data-app-shell-workspace-row]');
+    const workspace = workspaceRow?.querySelector(':scope > [data-app-shell-workspace]') || frame?.querySelector('[data-app-shell-workspace]');
+    const leftPanel = workspace?.querySelector(':scope > .app-shell-left-panel') || frame?.querySelector('.app-shell-left-panel');
+    const threadLayout = [...document.querySelectorAll('[data-app-shell-workspace-layout]')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none';
+    }) || null;
+    const threadRightPanel = [...document.querySelectorAll('aside[data-app-shell-focus-area="right-panel"]')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[data-app-shell-active-page="false"]');
+    }) || null;
+    const threadRightHeader = [...document.querySelectorAll('div[data-app-shell-focus-area="right-panel"]')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 100 && rect.height > 20 && rect.height < 100 && rect.top < 150 && style.display !== 'none';
+    }) || null;
+    const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
@@ -394,6 +425,28 @@
     toggle?.setAttribute('data-c2w-sidebar-toggle', '');
     const collapsed = mobileSidebarMedia.matches && sidebarToggleState(toggle) === 'collapsed' && Boolean(navigation);
     document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-left-panel]')) if (element !== leftPanel) element.removeAttribute('data-c2w-mobile-left-panel');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-panel]')) if (element !== threadRightPanel) element.removeAttribute('data-c2w-mobile-thread-right-panel');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-header]')) if (element !== threadRightHeader) element.removeAttribute('data-c2w-mobile-thread-right-header');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightHeader?.setAttribute('data-c2w-mobile-thread-right-header', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
+    const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
+    document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
+    document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-redundant-control]')) element.removeAttribute('data-c2w-mobile-right-redundant-control');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-full-toggle]')) if (element !== threadRightToggle) element.removeAttribute('data-c2w-mobile-right-full-toggle');
+    if (rightOpen) {
+      threadRightToggle?.setAttribute('data-c2w-mobile-right-full-toggle', '');
+      for (const control of document.querySelectorAll('button,[role="button"],[role="menuitem"]')) {
+        const rect = control.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.top > 110 || control === threadRightToggle) continue;
+        if (/^(?:返回|前进|编辑|新聊天|back|forward|edit|new chat)$/i.test(sidebarLabel(control))) control.setAttribute('data-c2w-mobile-right-redundant-control', '');
+      }
+    }
+    for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
+    if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
+    syncMobileLeftClose(leftOpen);
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
@@ -403,6 +456,16 @@
     if (!toggle || event.target !== toggle && !toggle.contains(event.target)) return;
     if (sidebarToggleState(toggle) === 'collapsed') document.documentElement.removeAttribute('data-c2w-full-sidebar-hidden');
     setTimeout(scheduleMobileSidebarSync, 0);
+  }, true);
+  document.addEventListener('click', event => {
+    if (!mobileSidebarMedia.matches || !document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open')) return;
+    const panel = document.querySelector('[data-c2w-mobile-left-panel]');
+    if (!isSidebarConversationNavigation(event.target, panel)) return;
+    const toggle = findSidebarToggle();
+    setTimeout(() => {
+      const current = toggle?.isConnected ? toggle : findSidebarToggle();
+      if (mobileSidebarMedia.matches && document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open') && sidebarToggleState(current) === 'expanded') current.click();
+    }, 0);
   }, true);
   mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
 
@@ -596,9 +659,10 @@
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
-    sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'hidden'] });
+    sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => sidebarObserver.disconnect(), { once: true });
+    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {

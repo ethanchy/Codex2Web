@@ -41,6 +41,27 @@ test('conversation width highlight follows the open panel rather than a saved wi
   assert.doesNotMatch(css, /\.codex2web-width-button\.active/);
   assert.match(css, /\.codex2web-width-button\[aria-pressed=["']true["']\]/);
 });
+test('narrow side panels hide their conversation underlay and occupy the full workspace', () => {
+  const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
+  const css = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'mobile.css'), 'utf8');
+  assert.match(bridge, /data-app-shell-trailing-sidebar-visible/);
+  assert.match(bridge, /data-c2w-mobile-(?:left|right)-panel-open/);
+  assert.match(bridge, /data-c2w-mobile-panel-underlay/);
+  assert.match(bridge, /data-app-shell-workspace-layout-toggle=.{0,20}right-panel/);
+  assert.doesNotMatch(bridge, /threadRightToggle\.click/);
+  assert.match(bridge, /data-interactive-row-button/);
+  assert.match(bridge, /(?:开始新聊天|start new chat)/i);
+  assert.match(bridge, /data-c2w-mobile-right-redundant-control/);
+  assert.match(bridge, /data-c2w-mobile-right-full-toggle/);
+  assert.match(bridge, /data-c2w-mobile-thread-right-header/);
+  assert.match(css, /data-c2w-mobile-left-panel-open[^}]+position:\s*fixed/is);
+  assert.match(css, /data-c2w-mobile-left-panel-open[^}]+\[role=["']separator["']\][^}]+display:\s*none/is);
+  assert.match(css, /data-c2w-mobile-right-panel-open[^}]+data-c2w-mobile-thread-right-panel[^}]+width:\s*100vw/is);
+  assert.match(css, /data-c2w-mobile-right-panel-open[^}]+data-c2w-mobile-panel-underlay/is);
+  assert.match(css, /data-c2w-mobile-right-redundant-control[^}]+display:\s*none/is);
+  assert.match(css, /data-c2w-mobile-right-full-toggle[^}]+width:\s*32px/is);
+  assert.match(css, /data-c2w-mobile-thread-right-header[^}]+position:\s*fixed[^}]+width:\s*100vw/is);
+});
 test('wire format preserves typed arrays, large integers and undefined values', () => {
   const input = { data: new Uint8Array([0, 1, 255]), large: 9999999999999999999n, missing: undefined, nested: [undefined, new Int16Array([-8, 30])] };
   const result = decode(JSON.parse(JSON.stringify(encode(input))));
