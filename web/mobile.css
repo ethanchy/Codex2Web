@@ -52,6 +52,69 @@ body {
   outline: none;
 }
 
+[data-c2w-composer-swiping] {
+  transform: translateY(var(--c2w-composer-swipe-y, 0));
+  opacity: .76;
+  transition: opacity 80ms linear, transform 80ms linear;
+}
+
+[data-c2w-composer-collapsed] {
+  display: none !important;
+}
+
+[data-c2w-composer-collapsed-host] {
+  --thread-scroll-seeded-padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)) !important;
+  --thread-scroll-padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+.codex2web-composer-capsule {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 108px;
+  height: 28px;
+  margin: 5px auto calc(7px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid #8884;
+  border-radius: 999px;
+  background: #f0f0ed;
+  color: #555;
+  box-shadow: 0 2px 8px #0002;
+  cursor: pointer;
+  pointer-events: auto !important;
+  touch-action: manipulation;
+  z-index: 2;
+}
+
+.codex2web-composer-capsule-handle {
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: .55;
+}
+
+.codex2web-composer-capsule svg {
+  width: 14px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.codex2web-composer-capsule:active {
+  transform: translateY(1px);
+}
+
+.codex2web-composer-capsule:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .codex2web-width-button {
   flex: none;
   align-self: center;
@@ -175,6 +238,11 @@ body {
   #codex2web-width-panel {
     background: #292929;
     color: #eee;
+  }
+
+  .codex2web-composer-capsule {
+    background: #343434;
+    color: #ddd;
   }
 
   #codex2web-status {
