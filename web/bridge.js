@@ -51,7 +51,8 @@
   const pending = new Map();
   const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0 };
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
-  let socket, events, socketTimer, incoming = Promise.resolve(), requestId = 0;
+  let socket, events, socketTimer, incoming = Promise.resolve(), requestId = 0, sideChatSync;
+  const queuedSideChatStates = [];
   let outgoingBytes = 0;
   const socketQueue = [];
   const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
@@ -204,6 +205,11 @@
     }
     if (message.type === 'connected') { connected = true; firstConnection = false; readyResolve(); return; }
     if (message.type === 'reset') { connected = false; showNotice('连接已更新。重新连接后读取 App 的当前状态，未确认的操作不会自动重发。', true); return; }
+    if (message.type === 'side-chat-state') {
+      if (sideChatSync) void sideChatSync.apply(message.state);
+      else queuedSideChatStates.push(message.state);
+      return;
+    }
     const transferred = (message.ports || []).map(id => { const { port1, port2 } = new MessageChannel(); relay(port2, id); return port1; });
     if (message.type === 'port') { ports.get(message.portId)?.port.postMessage(decoder(message.data), transferred); return; }
     if (message.type === 'port-close' || message.type === 'port-error') { ports.get(message.portId)?.port.close(); ports.delete(message.portId); return; }
@@ -271,6 +277,7 @@
     for (const entry of ports.values()) { clearTimeout(entry.timer); entry.batch = []; entry.port.close(); }
     ports.clear();
     workerSubscriptions.clear();
+    sideChatSync?.stop?.(); sideChatSync = null;
     void fetch('/api/client-close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ clientId: cfg.clientId }) }).catch(() => {});
   });
   window.addEventListener('message', event => {
@@ -349,6 +356,15 @@
   window.electronBridge = target;
   window.codexWindowType = 'electron';
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
+  sideChatSync = globalThis.__codex2webInstallSideChatSync?.({
+    source: 'browser', emitInitial: false,
+    send: state => request({ operation: 'side-chat-state', state }),
+    report: message => { metrics.sideChatError = String(message); },
+  }) || null;
+  if (sideChatSync) {
+    Object.defineProperty(window, '__C2W_SIDE_CHAT_SYNC__', { value: sideChatSync });
+    for (const state of queuedSideChatStates.splice(0)) void sideChatSync.apply(state);
+  }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
   let mobileSidebarTimer;

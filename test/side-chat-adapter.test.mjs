@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { PROJECT_ROOT } from '../src/paths.mjs';
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('side chat adapter opens a temporary conversation with official tab APIs and publishes later local closure', async () => {
+  const routeToken = {}, tabsSignal = {}, activeSignal = {}, openSignal = {};
+  let tabs = [], active = null, open = false;
+  const watchers = new Set();
+  const notify = () => { for (const watcher of watchers) watcher({ get: signal => scope.get(signal) }); };
+  const scope = {
+    scope: routeToken, node: { token: routeToken },
+    value: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
+    get(signal) { if (signal === tabsSignal) return tabs; if (signal === activeSignal) return active; if (signal === openSignal) return open; return null; },
+    set() {},
+    watch(fn) { watchers.add(fn); fn({ get: signal => this.get(signal) }); return () => watchers.delete(fn); },
+  };
+  function LocalConversationSideChatTab() {}
+  const sideChatTabType = { kind: 'local-side-chat' };
+  const panel = {
+    tabs$: tabsSignal, activeTab$: activeSignal,
+    openTab(_scope, type, options) {
+      const tab = { tabId: options.id, title: options.title, kind: options.kind, durableRoute: options.durableRoute,
+        props: options.props, tabType: type };
+      tabs = [...tabs, tab]; notify(); return tab.tabId;
+    },
+    closeTab(_scope, id) { tabs = tabs.filter(tab => tab.tabId !== id); if (active?.tabId === id) active = null; notify(); },
+  };
+  const threadPanel = {
+    A0: () => panel,
+    activateThreadPanelTab(_scope, _target, id) { active = tabs.find(tab => tab.tabId === id) || null; open = Boolean(active); notify(); return Boolean(active); },
+    W3() { open = false; notify(); },
+  };
+  const modules = { zTux: { sideChatTabType }, tjIF: { LocalConversationSideChatTab }, XXJV: threadPanel,
+    tSEg: { GD: routeToken }, QcW8: { yN: openSignal } };
+  let requireCalls = 0;
+  const fakeRequire = id => { requireCalls++; if (!(id in modules)) throw new Error(`missing ${id}`); return modules[id]; };
+  fakeRequire.e = async () => {};
+  fakeRequire.m = Object.fromEntries(Object.keys(modules).map(id => [id, () => {}]));
+  globalThis.__fakeSideChatRequire = fakeRequire;
+  const moduleUrl = `data:text/javascript,export const __webpack_require__=globalThis.__fakeSideChatRequire`;
+  const element = { __reactFiber$fixture: { memoizedState: { memoizedState: { current: scope }, next: null }, return: null },
+    getBoundingClientRect: () => ({ width: 800, height: 600 }), closest: () => null };
+  const previous = { document: globalThis.document, MutationObserver: globalThis.MutationObserver };
+  let startupVisible = true, mutationCallback;
+  globalThis.document = {
+    body: {},
+    getElementById(id) { return id === 'root' ? { querySelector: selector => selector === '.startup-loader' && startupVisible ? {} : null } : null; },
+    querySelectorAll(selector) { return selector.startsWith('script') ? [{ src: moduleUrl }] : [element]; },
+  };
+  globalThis.MutationObserver = class { constructor(callback) { mutationCallback = callback; } observe() {} disconnect() {} };
+  try {
+    await import(`${pathToFileURL(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js')).href}?test=${Date.now()}`);
+    const sent = [];
+    const adapter = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: state => sent.push(state) });
+    const state = { schema: 1, parent: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
+      tabs: [{ type: 'side-conversation', key: 'local:local:child', tabId: 'sidechat:child', title: 'Temporary', tabKind: 'sidechat:client-child', durableRoute: null,
+        content: { kind: 'side-conversation', clientThreadId: 'client-child', conversationId: 'child', hostId: 'local', persistent: false, durable: null, target: 'right' } }],
+      activeKey: 'local:local:child', open: true };
+    assert.equal(await adapter.apply(state), false);
+    await wait(120);
+    assert.equal(requireCalls, 0, 'official modules must stay untouched while the startup loader is visible');
+    assert.equal(tabs.length, 0);
+    startupVisible = false; mutationCallback();
+    await wait(150);
+    assert.equal(tabs.length, 1);
+    assert.equal(tabs[0].props.content.persistent, false);
+    assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);
+    assert.equal(open, true);
+    panel.closeTab(scope, 'sidechat:child');
+    await wait(20);
+    assert.equal(sent.at(-1).tabs.length, 0);
+    adapter.stop();
+  } finally {
+    globalThis.document = previous.document;
+    globalThis.MutationObserver = previous.MutationObserver;
+    delete globalThis.__fakeSideChatRequire;
+    delete globalThis.__codex2webInstallSideChatSync;
+  }
+});
