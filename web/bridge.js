@@ -430,6 +430,16 @@
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
     document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-redundant-control]')) element.removeAttribute('data-c2w-mobile-right-redundant-control');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-full-toggle]')) if (element !== threadRightToggle) element.removeAttribute('data-c2w-mobile-right-full-toggle');
+    if (rightOpen) {
+      threadRightToggle?.setAttribute('data-c2w-mobile-right-full-toggle', '');
+      for (const control of document.querySelectorAll('button,[role="button"],[role="menuitem"]')) {
+        const rect = control.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.top > 110 || control === threadRightToggle) continue;
+        if (/^(?:返回|前进|编辑|新聊天|back|forward|edit|new chat)$/i.test(sidebarLabel(control))) control.setAttribute('data-c2w-mobile-right-redundant-control', '');
+      }
+    }
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);

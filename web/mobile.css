@@ -272,6 +272,29 @@ body {
     margin: 0 !important;
   }
 
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-redundant-control] {
+    display: none !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-full-toggle] {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    flex: 0 0 32px !important;
+    width: 32px !important;
+    min-width: 32px !important;
+    max-width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    overflow: hidden !important;
+    font-size: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-full-toggle] > :not(svg) {
+    display: none !important;
+  }
+
   html[data-c2w-mobile-right-panel-open] [data-app-shell-frame] {
     --app-shell-left-panel-width: 0px !important;
     --app-shell-animated-left-panel-width: 0px !important;
