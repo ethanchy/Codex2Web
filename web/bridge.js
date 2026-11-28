@@ -382,6 +382,11 @@
     mobileSidebarTimer = null;
     const toggle = findSidebarToggle();
     const navigation = document.querySelector('[aria-label="应用导航"],[aria-label="App navigation"]');
+    const frame = document.querySelector('[data-app-shell-frame]');
+    const workspaceRow = frame?.querySelector('[data-app-shell-workspace-row]');
+    const workspace = workspaceRow?.querySelector(':scope > [data-app-shell-workspace]') || frame?.querySelector('[data-app-shell-workspace]');
+    const leftPanel = workspace?.querySelector(':scope > .app-shell-left-panel') || frame?.querySelector('.app-shell-left-panel');
+    const rightPanel = workspaceRow?.querySelector(':scope > [data-app-shell-trailing-sidebar]') || null;
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
@@ -394,6 +399,18 @@
     toggle?.setAttribute('data-c2w-sidebar-toggle', '');
     const collapsed = mobileSidebarMedia.matches && sidebarToggleState(toggle) === 'collapsed' && Boolean(navigation);
     document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-left-panel]')) if (element !== leftPanel) element.removeAttribute('data-c2w-mobile-left-panel');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-panel]')) if (element !== rightPanel) element.removeAttribute('data-c2w-mobile-right-panel');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); rightPanel?.setAttribute('data-c2w-mobile-right-panel', '');
+    const rightOpen = mobileSidebarMedia.matches && frame?.getAttribute('data-app-shell-trailing-sidebar-visible') === 'true' && Boolean(rightPanel);
+    const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
+    document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
+    document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
+    if (rightOpen) workspace?.setAttribute('data-c2w-mobile-panel-underlay', '');
+    else if (leftOpen) for (const child of workspace?.children || []) {
+      if (child !== leftPanel && !child.hasAttribute('data-app-shell-surface-backing')) child.setAttribute('data-c2w-mobile-panel-underlay', '');
+    }
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
@@ -596,7 +613,8 @@
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
-    sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'hidden'] });
+    sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['aria-label', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
     window.addEventListener('pagehide', () => sidebarObserver.disconnect(), { once: true });
     const root = document.getElementById('root');

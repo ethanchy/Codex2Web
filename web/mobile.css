@@ -227,6 +227,32 @@ body {
     position: relative;
     z-index: 2;
   }
+
+  html[data-c2w-mobile-left-panel-open] [data-c2w-mobile-left-panel],
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-panel] {
+    box-sizing: border-box !important;
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+  }
+
+  html[data-c2w-mobile-left-panel-open] [data-c2w-mobile-left-panel] > div,
+  html[data-c2w-mobile-left-panel-open] [data-c2w-mobile-left-panel] > div > div,
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-panel] > div {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+
+  html[data-c2w-mobile-left-panel-open] [data-c2w-mobile-panel-underlay],
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-panel-underlay] {
+    display: none !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-frame] {
+    --app-shell-trailing-sidebar-width: 100vw !important;
+  }
 }
 
 @media (prefers-color-scheme: dark) {

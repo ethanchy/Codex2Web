@@ -117,4 +117,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 移动 composer 收起层只操作官方稳定语义边界：隐藏 `[data-codex-composer-root][data-composer-placement=thread]`，在同一 footer 流中插入胶囊，并在所属 `[data-mcp-app-scroll-host]` 上降低 `--thread-scroll-*-padding-bottom`。编辑器 DOM 没有卸载，草稿和附件状态仍由官方实例持有。手势必须从主 editor 开始、位于其滚动顶部、以向下为主并在 1.4 秒内超过 52px；横向、向上、短距离和非折叠文本选择均不触发。
 
+窄屏侧栏适配读取官方 frame 的 `data-app-shell-sidebar-open`、`data-app-shell-trailing-sidebar-visible`，并定位 workspace 的直接 `.app-shell-left-panel` 与 row 的直接 `[data-app-shell-trailing-sidebar]`。左侧打开时隐藏 workspace 内除左面板和 surface backing 之外的同级内容；右侧打开时隐藏整个主 workspace，并把 trailing sidebar 及其直接内容宽度设为 100%。右侧状态优先，两侧关闭或离开 700px 媒体条件后移除所有 underlay 标记，官方 DOM 不卸载。
+
 更多限制见 [compatibility.md](compatibility.md)。
