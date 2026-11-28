@@ -19,6 +19,7 @@
   const gitRequests = new Map();
   const workerSubscriptions = new Map();
   const shared = {};
+  let sideChatSync = null, sideChatError = '', sideChatReady = Promise.resolve(null);
   let stopped = false;
   const binding = globalThis.__codex2webTransport;
   const emit = event => { if (!stopped) binding(JSON.stringify(event)); };
@@ -142,6 +143,10 @@
     },
     subscribeWorker,
     unsubscribeWorker,
+    async applySideChatState(_clientId, state) {
+      const sync = await sideChatReady;
+      return !stopped && sync ? sync.apply(state) : false;
+    },
     send(clientId, portId, data) {
       const entry = ports.get(portId);
       if (!entry || entry.clientId !== clientId) throw new Error('MessagePort 已断开');
@@ -181,9 +186,11 @@
       });
     },
     inspect() { return { clients: new Set([...ports.values()].map(p => p.clientId)).size, ports: ports.size,
-      pendingGitRequests: gitRequests.size, workerSubscriptions: workerSubscriptions.size }; },
+      pendingGitRequests: gitRequests.size, workerSubscriptions: workerSubscriptions.size,
+      sideChats: sideChatSync?.inspect?.() || { available: false, error: sideChatError } }; },
     stop() {
       stopped = true;
+      sideChatSync?.stop?.(); sideChatSync = null;
       globalThis.removeEventListener('message', onMessage);
       for (const { port } of ports.values()) port.close();
       for (const { unsubscribe } of workerSubscriptions.values()) { try { unsubscribe(); } catch {} }
@@ -191,5 +198,13 @@
     },
   };
   globalThis.__codex2webAgent = agent;
+  sideChatReady = Promise.resolve().then(() => globalThis.__codex2webInstallSideChatSync?.({
+    source: 'desktop', emitInitial: true,
+    send: state => emit({ type: 'side-chat-state', state }),
+    report: message => { sideChatError = String(message); },
+  }) || null).then(sync => {
+    if (stopped) sync?.stop?.(); else sideChatSync = sync;
+    return sync;
+  }).catch(error => { sideChatError = error.message; return null; });
   return agent.bootstrap();
 })();

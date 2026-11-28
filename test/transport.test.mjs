@@ -15,7 +15,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 100; i++) { const value = fn(); if (value) return value; await wait(10); } throw new Error('Condition timed out'); }
 async function availablePort() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port; }
 class Bridge extends EventEmitter {
-  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); }
+  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); this.sideChats = []; }
   async connect() {}
   log() {}
   async stop() {}
@@ -27,6 +27,7 @@ class Bridge extends EventEmitter {
     if (operation === 'connectManager') { const [, managerPort, hostId, generation] = args; this.ports.set(managerPort, client); this.managers.push({ client, port: managerPort, hostId, generation }); return true; }
     if (operation === 'subscribeWorker') { this.workers.set(port, client); return true; }
     if (operation === 'unsubscribeWorker') { if (this.workers.get(port) === client) this.workers.delete(port); return true; }
+    if (operation === 'applySideChatState') { this.sideChats.push({ client, state: port }); return true; }
     if (operation === 'send') {
       if (this.ports.get(port) !== client) throw new Error('Port owner mismatch');
       this.received.push(data); return true;
@@ -59,6 +60,7 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   }
   const a = await page(), b = await page();
   assert.ok(a.html.includes('/codex/_v/fixture-hash/'));
+  assert.match(a.html, /side-chat-sync\.js\?v=/);
   assert.notEqual(a.cfg.clientId, b.cfg.clientId);
   const url = `${gateway.address}/api/socket?clientId=${a.cfg.clientId}&compression=gzip`;
   const headers = { Cookie: a.cookie, Origin: gateway.address, 'Sec-WebSocket-Protocol': `c2w-v1.${a.cfg.csrf}` };
@@ -92,6 +94,19 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   other.send({ id: 1, operation: 'send', portId: port, data: 'stolen' });
   assert.match((await until(() => other.messages.find(value => value.id === 1))).error, /owner/);
   assert.equal(bridge.received.includes('stolen'), false);
+  const sideChat = { schema: 1, parent: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
+    tabs: [{ type: 'side-conversation', key: 'local:local:child', tabId: 'sidechat:child', title: 'Side chat', tabKind: null, durableRoute: null,
+      content: { kind: 'side-conversation', clientThreadId: 'client-child', conversationId: 'child', hostId: 'local', persistent: false, durable: null, target: 'right' } }],
+    activeKey: 'local:local:child', open: true };
+  peer.send({ id: 27, operation: 'side-chat-state', state: sideChat });
+  await until(() => bridge.sideChats.length === 1);
+  assert.deepEqual(bridge.sideChats[0], { client: a.cfg.clientId, state: sideChat });
+  assert.deepEqual((await until(() => other.messages.find(value => value.type === 'side-chat-state'))).state, sideChat);
+  const c = await page();
+  const late = await connectSocket(`${gateway.address}/api/socket?clientId=${c.cfg.clientId}`, { Cookie: c.cookie, Origin: gateway.address, 'Sec-WebSocket-Protocol': `c2w-v1.${c.cfg.csrf}` }); peers.push(late);
+  assert.deepEqual((await until(() => late.messages.find(value => value.type === 'side-chat-state'))).state, sideChat);
+  other.send({ id: 2, operation: 'side-chat-state', state: { ...sideChat, activeKey: 'missing' } });
+  assert.match((await until(() => other.messages.find(value => value.id === 2))).error, /missing/);
   const assetUrl = `${gateway.address}/codex/_v/fixture-hash/assets/style.css`;
   const resource = await fetch(assetUrl, { headers: { Cookie: a.cookie } });
   assert.match(resource.headers.get('cache-control'), /immutable/);

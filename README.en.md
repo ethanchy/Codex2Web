@@ -109,6 +109,12 @@ When the viewport is at least 900px wide and the current pane is meaningfully wi
 
 The choice is stored in the current browser. **Standard** removes the override and restores the official responsive width, while **Auto** continuously fills the available width of the current pane. Split views are evaluated per pane; mobile layouts and the official desktop app are unchanged.
 
+### Side-chat synchronization
+
+When the desktop App and a browser show the same parent conversation, temporary local side chats, durable side chats, and ChatGPT workspace side chats synchronize their open, closed, and active state. If the other renderer is on a different conversation, the gateway retains the state in memory and applies it when that parent conversation is opened.
+
+Synchronization carries parent/child conversation identifiers, titles, and the official layout metadata needed to restore the tab; it does not copy message bodies. Messages continue through the official App transport. This adapter reuses the current official `ThreadPanel` runtime API. If an App update changes that API, side-chat synchronization stops safely while ordinary chat remains available, and no App file is modified.
+
 ## Project comparison
 
 The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) and [RyensX/OpenCodex](https://github.com/RyensX/OpenCodex). This compares their documented approaches, not performance benchmarks.

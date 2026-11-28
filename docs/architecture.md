@@ -109,4 +109,8 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 宽屏对话宽度复用官方 `--thread-content-responsive-max-width` 变量，因此消息、代码块和 composer 同步变化。适配层按每个聊天工具栏 header 匹配水平位置最近的 transcript；尚无消息时回退到可见编辑器。只有 header 比内容宽至少 56px 时显示按钮，双分栏不会错误使用整个窗口宽度。选择保存在当前 Origin 的 localStorage；“标准”删除变量覆盖，“自动”将变量设为 `100%`，随当前 pane 的可用宽度伸缩。
 
+侧边聊天不是 Electron preload 事件，而是每个 renderer 内独立的官方 `ThreadPanel` RouteScope 状态。`side-chat-sync.js` 从可见 React 树取得当前 RouteScope，使用官方 tab controller 观察并恢复 `side-conversation` 与 `work-side-conversation`。桌面 agent 和网页分别把白名单描述符交给网关；网关按父会话保留最多 64 份内存状态并广播给其他已认证客户端。状态包含会话标识、标题、临时／持久属性及 durable route，不包含消息正文，也不写入磁盘。
+
+浏览器提交的侧聊状态经过深度、节点数、数组、字符串、对象键和总字节限制后才允许驱动桌面 renderer。接收端只在当前 RouteScope 与父会话键完全一致时应用；否则排队到对应会话出现。官方模块或 React 结构不兼容时适配器保持停用，不影响基础 bridge。
+
 更多限制见 [compatibility.md](compatibility.md)。
