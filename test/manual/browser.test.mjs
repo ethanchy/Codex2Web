@@ -304,7 +304,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.activeElement?.id'), '', 'touch route startup must not focus the composer');
   await client.evaluate('document.querySelector("#fixture-touch-composer").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));document.querySelector("#fixture-touch-composer").focus()');
   assert.equal(await client.evaluate('document.activeElement?.id'), 'fixture-touch-composer', 'direct touch must focus the composer');
-  await client.evaluate('document.querySelector("#fixture-touch-send").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));document.querySelector("#fixture-touch-composer").focus()');
+  await client.evaluate('(()=>{const send=document.querySelector("#fixture-touch-send"),composer=document.querySelector("#fixture-touch-composer");window.fixtureTouchSent=0;send.addEventListener("click",()=>window.fixtureTouchSent++);send.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));send.click();composer.focus()})()');
+  assert.equal(await client.evaluate('window.fixtureTouchSent'), 1, 'the first touch click must reach the send handler');
   assert.notEqual(await client.evaluate('document.activeElement?.id'), 'fixture-touch-composer', 'send completion must not refocus the touch composer');
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerType:"touch"}));document.querySelector("#fixture-sidebar-toggle").click();document.querySelector("#fixture-touch-composer").focus()');
   assert.notEqual(await client.evaluate('document.activeElement?.id'), 'fixture-touch-composer', 'sidebar navigation must close and suppress the touch composer');

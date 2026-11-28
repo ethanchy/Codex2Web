@@ -7,6 +7,7 @@ import { PROJECT_ROOT } from '../src/paths.mjs';
 
 test('touch focus guard blocks automatic text entry focus but preserves direct touch, keyboard and desktop input', async () => {
   let now = 100, coarse = false, compact = true, mutationCallback;
+  const timers = [];
   const navigator = { maxTouchPoints: 5 };
   const listeners = new Map();
   class FakeElement {
@@ -50,7 +51,7 @@ test('touch focus guard blocks automatic text entry focus but preserves direct t
   const context = vm.createContext({ document, Element: FakeElement, HTMLElement: FakeElement,
     MutationObserver: class { constructor(fn) { mutationCallback = fn; } observe() {} disconnect() {} },
     matchMedia: query => ({ get matches() { return query.includes('max-width') ? compact : coarse; } }), navigator, performance: { now: () => now },
-    queueMicrotask, addEventListener() {}, globalThis: null });
+    queueMicrotask, setTimeout: fn => (timers.push(fn), timers.length), addEventListener() {}, globalThis: null });
   context.globalThis = context;
   vm.runInContext(fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'touch-focus.js'), 'utf8'), context);
 
@@ -62,9 +63,15 @@ test('touch focus guard blocks automatic text entry focus but preserves direct t
 
   now = 220;
   document.dispatch('pointerdown', { target: send });
-  assert.equal(composer.blurCalls, 1, 'send action closes the focused touch composer');
+  assert.equal(composer.blurCalls, 0, 'pointerdown must not move the button before its click is delivered');
   composer.focus();
   assert.equal(composer.focusCalls, 1, 'send completion cannot refocus the composer');
+  let sent = 0; document.addEventListener('click', () => { sent++; });
+  document.dispatch('click', { target: send });
+  assert.equal(sent, 1, 'the first click reaches the official send handler');
+  assert.equal(composer.blurCalls, 0, 'blur waits until click propagation finishes');
+  for (const timer of timers.splice(0)) timer();
+  assert.equal(composer.blurCalls, 1, 'composer blurs after the send click is delivered');
   document.dispatch('pointerdown', { target: composer }); composer.focus();
   assert.equal(composer.focusCalls, 2, 'the next direct composer touch still focuses');
 

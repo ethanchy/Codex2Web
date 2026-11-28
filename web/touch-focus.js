@@ -57,13 +57,19 @@
     const active = document.activeElement;
     if (isPrimaryComposerAction(event.target)) {
       block(4000);
-      if (isTextEntry(active)) active.blur();
       return;
     }
     if (isNavigationAction(event.target)) {
       block(2400);
       if (isTextEntry(active)) active.blur();
     } else if (!isTextEntry(active)) arm();
+  }
+  function primaryActionClick(event) {
+    if (!touchMode() || !isPrimaryComposerAction(event.target)) return;
+    block(4000);
+    const active = document.activeElement;
+    if (!isTextEntry(active)) return;
+    setTimeout(() => { if (!stopped && document.activeElement === active) active.blur(); }, 0);
   }
   function keyDown(event) {
     if (!touchMode() || event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
@@ -90,6 +96,7 @@
   function start() {
     if (stopped || observer) return;
     document.addEventListener('pointerdown', pointerDown, true);
+    document.addEventListener('click', primaryActionClick, true);
     document.addEventListener('keydown', keyDown, true);
     document.addEventListener('focusin', focusIn, true);
     observer = new MutationObserver(scanFocusTargets);
@@ -105,6 +112,7 @@
       if (stopped) return;
       stopped = true; observer?.disconnect(); observer = null;
       document.removeEventListener('pointerdown', pointerDown, true);
+      document.removeEventListener('click', primaryActionClick, true);
       document.removeEventListener('keydown', keyDown, true);
       document.removeEventListener('focusin', focusIn, true);
       if (HTMLElement.prototype.focus === guardedFocus) Object.defineProperty(HTMLElement.prototype, 'focus', { ...focusDescriptor, value: nativeFocus });
