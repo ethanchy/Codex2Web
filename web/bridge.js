@@ -367,7 +367,7 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
-  let mobileSidebarTimer;
+  let mobileSidebarTimer, mobileLeftCloseButton, mobilePanelPromoting = false;
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -378,6 +378,16 @@
   function findSidebarToggle() {
     return [...document.querySelectorAll('button,[role="button"]')].find(element => sidebarToggleState(element));
   }
+  function syncMobileLeftClose(open) {
+    if (!open) { mobileLeftCloseButton?.remove(); mobileLeftCloseButton = null; return; }
+    if (mobileLeftCloseButton?.isConnected) return;
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'codex2web-mobile-panel-close';
+    const chinese = (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh');
+    const label = chinese ? '关闭导航面板' : 'Close navigation panel'; button.setAttribute('aria-label', label); button.title = label;
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>';
+    button.onclick = event => { event.preventDefault(); event.stopPropagation(); findSidebarToggle()?.click(); };
+    document.body.append(button); mobileLeftCloseButton = button;
+  }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;
     const toggle = findSidebarToggle();
@@ -386,7 +396,13 @@
     const workspaceRow = frame?.querySelector('[data-app-shell-workspace-row]');
     const workspace = workspaceRow?.querySelector(':scope > [data-app-shell-workspace]') || frame?.querySelector('[data-app-shell-workspace]');
     const leftPanel = workspace?.querySelector(':scope > .app-shell-left-panel') || frame?.querySelector('.app-shell-left-panel');
-    const rightPanel = workspaceRow?.querySelector(':scope > [data-app-shell-trailing-sidebar]') || null;
+    const threadLayout = [...document.querySelectorAll('[data-app-shell-workspace-layout]')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none';
+    }) || null;
+    const threadRightPanel = [...document.querySelectorAll('aside[data-app-shell-focus-area="right-panel"]')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[data-app-shell-active-page="false"]');
+    }) || null;
+    const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
@@ -400,16 +416,23 @@
     const collapsed = mobileSidebarMedia.matches && sidebarToggleState(toggle) === 'collapsed' && Boolean(navigation);
     document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
     for (const element of document.querySelectorAll('[data-c2w-mobile-left-panel]')) if (element !== leftPanel) element.removeAttribute('data-c2w-mobile-left-panel');
-    for (const element of document.querySelectorAll('[data-c2w-mobile-right-panel]')) if (element !== rightPanel) element.removeAttribute('data-c2w-mobile-right-panel');
-    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); rightPanel?.setAttribute('data-c2w-mobile-right-panel', '');
-    const rightOpen = mobileSidebarMedia.matches && frame?.getAttribute('data-app-shell-trailing-sidebar-visible') === 'true' && Boolean(rightPanel);
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-panel]')) if (element !== threadRightPanel) element.removeAttribute('data-c2w-mobile-thread-right-panel');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
     document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
-    if (rightOpen) workspace?.setAttribute('data-c2w-mobile-panel-underlay', '');
-    else if (leftOpen) for (const child of workspace?.children || []) {
-      if (child !== leftPanel && !child.hasAttribute('data-app-shell-surface-backing')) child.setAttribute('data-c2w-mobile-panel-underlay', '');
+    if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
+    syncMobileLeftClose(leftOpen);
+    if (rightOpen && threadLayout?.getAttribute('data-app-shell-workspace-layout') === 'split' && threadRightToggle?.getAttribute('aria-pressed') !== 'true' && !mobilePanelPromoting) {
+      mobilePanelPromoting = true;
+      setTimeout(() => {
+        try {
+          if (mobileSidebarMedia.matches && threadRightToggle.isConnected && threadRightToggle.getAttribute('aria-pressed') !== 'true') threadRightToggle.click();
+        } finally { mobilePanelPromoting = false; scheduleMobileSidebarSync(); }
+      }, 0);
     }
   }
   function scheduleMobileSidebarSync() {
@@ -614,9 +637,9 @@
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['aria-label', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible'] });
+      attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => sidebarObserver.disconnect(), { once: true });
+    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {

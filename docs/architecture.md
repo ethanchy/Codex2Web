@@ -117,6 +117,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 移动 composer 收起层只操作官方稳定语义边界：隐藏 `[data-codex-composer-root][data-composer-placement=thread]`，在同一 footer 流中插入胶囊，并在所属 `[data-mcp-app-scroll-host]` 上降低 `--thread-scroll-*-padding-bottom`。编辑器 DOM 没有卸载，草稿和附件状态仍由官方实例持有。手势必须从主 editor 开始、位于其滚动顶部、以向下为主并在 1.4 秒内超过 52px；横向、向上、短距离和非折叠文本选择均不触发。
 
-窄屏侧栏适配读取官方 frame 的 `data-app-shell-sidebar-open`、`data-app-shell-trailing-sidebar-visible`，并定位 workspace 的直接 `.app-shell-left-panel` 与 row 的直接 `[data-app-shell-trailing-sidebar]`。左侧打开时隐藏 workspace 内除左面板和 surface backing 之外的同级内容；右侧打开时隐藏整个主 workspace，并把 trailing sidebar 及其直接内容宽度设为 100%。右侧状态优先，两侧关闭或离开 700px 媒体条件后移除所有 underlay 标记，官方 DOM 不卸载。
+窄屏侧栏适配读取官方 frame 与 sidebar toggle，并定位 `.app-shell-left-panel`。左侧展开时把该 panel 设为 fixed viewport overlay、隐藏内部 `role=separator` resize handle，并在 body 注入独立关闭按钮调用原 toggle，因此不会留下不可点击的 resizer 覆盖层。右侧实际是会话 ThreadPanel：适配观察可见的 `aside[data-app-shell-focus-area=right-panel]` 与 `[data-app-shell-workspace-layout]`；split 模式出现时自动点击官方 `[data-app-shell-workspace-layout-toggle=right-panel]` 进入完整视图，同时以 CSS 隐藏主 thread layout 作为降级保证。右侧优先，两侧关闭或离开 700px 媒体条件后移除所有标记，官方 DOM 不卸载。
 
 更多限制见 [compatibility.md](compatibility.md)。

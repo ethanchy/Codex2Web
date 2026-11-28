@@ -41,7 +41,7 @@ WebSocket／HTTP 回退的保序与弱网模拟、双向压缩、版本资源缓
 - 侧聊适配器在官方 startup loader 退出前不导入或探测任何官方模块；收到的远端状态仅排队。模块调用前还会检查 Rspack 注册表，避免缺失模块探测打断首屏初始化。
 - 触屏自动聚焦抑制对主 composer 使用官方语义属性，并对侧栏搜索使用标准输入角色／类型，不依赖压缩 class 或文案；它不读取或修改输入内容和传输。
 - 移动 composer 收起依赖 `data-codex-composer-root`、`data-composer-placement`、`data-mcp-app-scroll-host` 和官方 footer padding 变量；这些语义边界变化时增强会失效为展开状态，不会删除编辑器内容。
-- 窄屏侧栏全屏依赖官方 App Shell 的 frame、workspace、left panel 与 trailing sidebar 语义属性；适配只在 700px 以下设置宽度和 underlay 显示，不改变面板开关状态。
+- 窄屏左侧全屏依赖官方 App Shell 的 frame、left panel、sidebar toggle 与 separator 角色；右侧依赖 ThreadPanel 的 focus area、workspace layout 和官方 full-view toggle。适配只在 700px 以下生效，不复制面板内容。
 - 浏览器不能使用 Electron 的 `sentry-ipc://` 传输；CSP 会阻止这些遥测请求，控制台可能出现相关错误，但不影响 App Server 初始化。
 
 ## 访问范围
