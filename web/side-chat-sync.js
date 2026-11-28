@@ -29,6 +29,10 @@
     if (!element || element.closest?.('[data-app-shell-active-page="false"]')) return false;
     const rect = element.getBoundingClientRect?.(); return Boolean(rect && rect.width > 0 && rect.height > 0);
   };
+  const officialUiReady = () => {
+    const root = document.getElementById?.('root');
+    return Boolean(root && !root.querySelector?.('.startup-loader'));
+  };
 
   globalThis.__codex2webInstallSideChatSync = function installSideChatSync(options = {}) {
     let stopped = false, runtime = null, current = null, unsubscribe = null, applying = false, bindTimer = null;
@@ -44,14 +48,23 @@
         try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
       }
       if (!require) throw new Error('Official UI module loader is unavailable');
+      const registered = id => typeof require.m?.[id] === 'function' || Boolean(require.c?.[id]?.exports);
       let side, component;
-      try { side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab; } catch {}
+      if (registered('zTux') && registered('tjIF')) {
+        side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab;
+      }
       if (!side || !component) {
         for (const chunk of retryChunks) {
-          try { await require.e(chunk); side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab; if (side && component) break; } catch {}
+          try {
+            await require.e(chunk);
+            if (!registered('zTux') || !registered('tjIF')) continue;
+            side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab;
+            if (side && component) break;
+          } catch {}
         }
       }
       if (!side?.sideChatTabType || typeof component !== 'function') throw new Error('Official side chat modules are unavailable');
+      if (!['XXJV', 'tSEg', 'QcW8'].every(registered)) throw new Error('Official thread panel modules are unavailable');
       const threadPanel = require('XXJV'), routeToken = require('tSEg').GD, shell = require('QcW8');
       const panel = threadPanel.A0('right');
       if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
@@ -159,6 +172,7 @@
 
     async function bind() {
       if (stopped) return;
+      if (!officialUiReady()) return;
       try {
         const rt = await loadRuntime(), scope = findScope(rt.routeToken);
         const key = scope ? parentKey(parentOf(scope.value)) : '';
@@ -191,6 +205,7 @@
       async apply(state) {
         if (!state?.parent) return false;
         const key = parentKey(state.parent); pending.set(key, state);
+        if (!officialUiReady()) { scheduleBind(); return false; }
         try {
           const rt = await loadRuntime();
           if (!current?.scope || current.key !== key) { scheduleBind(); return false; }
