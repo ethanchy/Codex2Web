@@ -19,6 +19,11 @@
     if (!touchMode()) return;
     if (suppressUntil !== Number.POSITIVE_INFINITY) suppressUntil = Math.max(suppressUntil, clock() + milliseconds);
   }
+  function block(milliseconds = 2400) {
+    if (!touchMode()) return;
+    allowUntil = 0;
+    if (suppressUntil !== Number.POSITIVE_INFINITY) suppressUntil = Math.max(suppressUntil, clock() + milliseconds);
+  }
   function allow(milliseconds = 1400) { allowUntil = Math.max(allowUntil, clock() + milliseconds); }
   function shouldSuppress(element) {
     const now = clock();
@@ -40,12 +45,23 @@
     if (action.closest('[aria-label="应用导航"],[aria-label="App navigation"]')) return true;
     return /(?:侧边栏|side\s*bar|侧边聊天|side\s*chat|新建.{0,4}(?:会话|聊天)|new\s+(?:chat|thread))/i.test(actionLabel(action));
   }
+  function isPrimaryComposerAction(target) {
+    const action = target instanceof Element ? target.closest('button,[role="button"]') : null;
+    if (!action?.closest('[data-codex-composer-root]') || action.hasAttribute('data-composer-navigation-target')) return false;
+    const classes = String(action.className || '');
+    return /\bsize-token-button-composer\b/.test(classes) && /\bbg-composer-primary\b/.test(classes) || /^(?:发送|Send|停止|Stop)$/i.test(actionLabel(action));
+  }
   function pointerDown(event) {
     if (!touchMode()) return;
     if (closestTextEntry(event.target) || event.target instanceof Element && event.target.closest(composerSurfaceSelector)) { allow(); return; }
     const active = document.activeElement;
+    if (isPrimaryComposerAction(event.target)) {
+      block(4000);
+      if (isTextEntry(active)) active.blur();
+      return;
+    }
     if (isNavigationAction(event.target)) {
-      arm(2400);
+      block(2400);
       if (isTextEntry(active)) active.blur();
     } else if (!isTextEntry(active)) arm();
   }

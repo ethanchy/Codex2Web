@@ -99,7 +99,7 @@ At viewport widths up to 700px, the official **Hide sidebar** button collapses b
 
 ### Touch input focus
 
-In touch browsers, initial load, conversation switching / creation, and sidebar expansion no longer focus text-entry controls automatically, avoiding an unwanted keyboard from either the chat composer or a right-panel search field. Directly touching any input still focuses it. External-keyboard intent, mouse devices, and the official desktop app remain unchanged. Narrow mobile browsers that report touch points are covered even when their pointer media query is incomplete.
+In touch browsers, initial load, conversation switching / creation, sidebar expansion, and tapping Send no longer focus text-entry controls automatically. The primary Send button first blurs the current input and blocks the official post-submit refocus; directly touching any input still focuses it. External-keyboard intent, mouse devices, and the official desktop app remain unchanged. Narrow mobile browsers that report touch points are covered even when their pointer media query is incomplete.
 
 ### Collapsible touch composer
 
