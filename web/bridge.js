@@ -390,6 +390,101 @@
   }, true);
   mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
 
+  const conversationWidthMedia = matchMedia('(min-width: 900px)');
+  const conversationWidthKey = 'codex2web.conversationWidth';
+  const conversationWidthText = (chinese, english) => (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh') ? chinese : english;
+  let conversationWidthTimer, conversationWidthPanel;
+  let conversationWidth = (() => { try { const value = Number(localStorage.getItem(conversationWidthKey)); return value >= 480 && value <= 1600 ? value : null; } catch { return null; } })();
+  function applyConversationWidth() {
+    if (conversationWidth) document.documentElement.style.setProperty('--thread-content-responsive-max-width', `${conversationWidth}px`);
+    else document.documentElement.style.removeProperty('--thread-content-responsive-max-width');
+    document.documentElement.toggleAttribute('data-c2w-conversation-width', Boolean(conversationWidth));
+  }
+  applyConversationWidth();
+  const visibleElement = element => { const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'; };
+  function conversationLayouts() {
+    let contents = [...document.querySelectorAll('[class*="transcriptContent-"]')].filter(visibleElement);
+    if (!contents.length) contents = [...document.querySelectorAll('textarea,[contenteditable="true"]')].filter(visibleElement);
+    return contents.map(content => { const rect = content.getBoundingClientRect(); return { content, width: rect.width, center: rect.left + rect.width / 2 }; });
+  }
+  const layoutForHeader = (header, layouts) => {
+    const rect = header.getBoundingClientRect(), center = rect.left + rect.width / 2;
+    return [...layouts].sort((a, b) => Math.abs(a.center - center) - Math.abs(b.center - center))[0] || null;
+  };
+  function toolbarHeaders() {
+    const headers = new Set();
+    for (const toolbar of document.querySelectorAll('[role="toolbar"][aria-label="聊天工具栏"],[role="toolbar"][aria-label="Chat toolbar"]')) {
+      if (!visibleElement(toolbar)) continue;
+      for (let element = toolbar.parentElement; element && element !== document.body; element = element.parentElement) {
+        const rect = element.getBoundingClientRect();
+        if (getComputedStyle(element).display === 'flex' && rect.height > 30 && rect.height < 80) { headers.add(element); break; }
+      }
+    }
+    return [...headers];
+  }
+  function closeConversationWidthPanel() {
+    conversationWidthPanel?.remove(); conversationWidthPanel = null;
+    for (const button of document.querySelectorAll('.codex2web-width-button')) button.removeAttribute('aria-pressed');
+  }
+  function saveConversationWidth(value) {
+    conversationWidth = value;
+    try { value ? localStorage.setItem(conversationWidthKey, String(value)) : localStorage.removeItem(conversationWidthKey); } catch {}
+    applyConversationWidth(); scheduleConversationWidthSync();
+  }
+  function openConversationWidthPanel(anchor) {
+    if (conversationWidthPanel) { closeConversationWidthPanel(); return; }
+    const layouts = conversationLayouts(), header = anchor.parentElement, layout = layoutForHeader(header, layouts);
+    const available = Math.max(640, header?.getBoundingClientRect().width || layout?.width || 720);
+    const max = Math.max(520, Math.min(1600, Math.floor(available - 24)));
+    const current = Math.max(480, Math.min(max, conversationWidth || Math.round(layout?.width || 720)));
+    const panel = document.createElement('div'); panel.id = 'codex2web-width-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', conversationWidthText('调整对话宽度', 'Adjust conversation width'));
+    const heading = document.createElement('div'); heading.className = 'codex2web-width-heading';
+    const title = document.createElement('strong'); title.textContent = conversationWidthText('对话宽度', 'Conversation width');
+    const output = document.createElement('output'); output.textContent = conversationWidth ? `${current}px` : `${conversationWidthText('自动', 'Auto')} · ${current}px`;
+    heading.append(title, output);
+    const range = document.createElement('input'); range.type = 'range'; range.min = '480'; range.max = String(max); range.step = '20'; range.value = String(current); range.setAttribute('aria-label', conversationWidthText('对话宽度', 'Conversation width'));
+    range.oninput = () => { output.textContent = `${range.value}px`; saveConversationWidth(Number(range.value)); };
+    const presets = document.createElement('div'); presets.className = 'codex2web-width-presets';
+    for (const [label, value] of [[conversationWidthText('窄', 'Narrow'), 640], [conversationWidthText('标准', 'Standard'), 800], [conversationWidthText('宽', 'Wide'), 1000]]) {
+      if (value > max) continue;
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+      button.onclick = () => { range.value = String(value); output.textContent = `${value}px`; saveConversationWidth(value); };
+      presets.append(button);
+    }
+    const automatic = document.createElement('button'); automatic.type = 'button'; automatic.textContent = conversationWidthText('自动', 'Auto');
+    automatic.onclick = () => { saveConversationWidth(null); output.textContent = `${conversationWidthText('自动', 'Auto')} · ${Math.round(layoutForHeader(header, conversationLayouts())?.width || current)}px`; };
+    presets.append(automatic); panel.append(heading, range, presets); document.body.append(panel); conversationWidthPanel = panel;
+    anchor.setAttribute('aria-pressed', 'true');
+    const rect = anchor.getBoundingClientRect(); panel.style.top = `${Math.min(innerHeight - panel.offsetHeight - 8, rect.bottom + 6)}px`;
+    panel.style.left = `${Math.max(8, Math.min(rect.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 8))}px`;
+    range.focus();
+  }
+  function syncConversationWidthControls() {
+    conversationWidthTimer = null;
+    const layouts = conversationLayouts();
+    for (const header of toolbarHeaders()) {
+      const layout = layoutForHeader(header, layouts), available = header.getBoundingClientRect().width;
+      const adjustable = conversationWidthMedia.matches && Boolean(layout) && (available - layout.width > 56 || conversationWidth && available > 540);
+      let button = header.querySelector(':scope > .codex2web-width-button');
+      if (!button) {
+        button = document.createElement('button'); button.type = 'button'; button.className = 'codex2web-width-button';
+        const label = conversationWidthText('调整对话宽度', 'Adjust conversation width');
+        button.setAttribute('aria-label', label); button.title = label; button.textContent = '↔';
+        button.onclick = event => { event.preventDefault(); event.stopPropagation(); openConversationWidthPanel(button); };
+        header.append(button);
+      }
+      button.hidden = !adjustable; button.classList.toggle('active', Boolean(conversationWidth));
+    }
+    if (![...document.querySelectorAll('.codex2web-width-button')].some(button => !button.hidden)) closeConversationWidthPanel();
+  }
+  function scheduleConversationWidthSync() {
+    if (!conversationWidthTimer) conversationWidthTimer = setTimeout(syncConversationWidthControls, 50);
+  }
+  conversationWidthMedia.addEventListener?.('change', scheduleConversationWidthSync);
+  addEventListener('resize', scheduleConversationWidthSync);
+  document.addEventListener('click', event => { if (conversationWidthPanel && !conversationWidthPanel.contains(event.target) && !event.target.closest?.('.codex2web-width-button')) closeConversationWidthPanel(); }, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeConversationWidthPanel(); });
+
   async function uploadFiles(files) {
     for (const file of files) {
       if (filePaths.has(file)) continue;
@@ -466,9 +561,9 @@
     uploadFiles(files).then(() => event.target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))).catch(error => showNotice(error.message, true));
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    const sidebarObserver = new MutationObserver(scheduleMobileSidebarSync);
+    const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'hidden'] });
-    scheduleMobileSidebarSync();
+    scheduleMobileSidebarSync(); scheduleConversationWidthSync();
     window.addEventListener('pagehide', () => sidebarObserver.disconnect(), { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;

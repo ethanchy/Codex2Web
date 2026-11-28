@@ -52,6 +52,80 @@ body {
   outline: none;
 }
 
+.codex2web-width-button {
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  margin-inline-start: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: currentColor;
+  font: 19px/1 system-ui;
+  cursor: pointer;
+  opacity: .72;
+}
+
+.codex2web-width-button:hover,
+.codex2web-width-button:focus-visible,
+.codex2web-width-button.active {
+  background: #8882;
+  opacity: 1;
+  outline: none;
+}
+
+.codex2web-width-button[hidden] {
+  display: none !important;
+}
+
+#codex2web-width-panel {
+  position: fixed;
+  z-index: 2147483645;
+  width: min(300px, calc(100vw - 16px));
+  padding: 12px;
+  border: 1px solid #8885;
+  border-radius: 12px;
+  background: #fbfbfb;
+  color: #202020;
+  box-shadow: 0 8px 28px #0003;
+  font: 13px/1.4 system-ui;
+}
+
+.codex2web-width-heading,
+.codex2web-width-presets {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.codex2web-width-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+#codex2web-width-panel input[type="range"] {
+  width: 100%;
+  margin: 4px 0 10px;
+  accent-color: #6f7f76;
+}
+
+.codex2web-width-presets button {
+  flex: 1;
+  border: 1px solid #8884;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.codex2web-width-presets button:hover,
+.codex2web-width-presets button:focus-visible {
+  background: #8882;
+  outline: none;
+}
+
 @media (max-width: 700px) {
   input,
   textarea,
@@ -83,6 +157,11 @@ body {
 
 @media (prefers-color-scheme: dark) {
   #codex2web-attachment-menu {
+    background: #292929;
+    color: #eee;
+  }
+
+  #codex2web-width-panel {
     background: #292929;
     color: #eee;
   }
