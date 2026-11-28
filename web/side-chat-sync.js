@@ -161,9 +161,10 @@
       if (stopped) return;
       try {
         const rt = await loadRuntime(), scope = findScope(rt.routeToken);
-        if (!scope || current?.node === scope.node) return;
+        const key = scope ? parentKey(parentOf(scope.value)) : '';
+        if (!scope || current?.node === scope.node && current.key === key) return;
         unsubscribe?.(); unsubscribe = null;
-        current = { scope, node: scope.node, key: parentKey(parentOf(scope.value)) };
+        current = { scope, node: scope.node, key };
         status.bound = true; status.parent = parentOf(scope.value);
         const queued = pending.get(current.key);
         if (queued) { pending.delete(current.key); await applyNow(queued, scope, rt); }
@@ -179,7 +180,12 @@
     const observer = new MutationObserver(scheduleBind);
     const start = () => { if (stopped) return; observer.observe(document.body, { childList: true, subtree: true }); scheduleBind(); };
     if (document.body) start(); else addEventListener('DOMContentLoaded', start, { once: true });
-    const interval = setInterval(() => { if (!stopped) { if (!current?.node || !initialBound) scheduleBind(); else if (!findScope(runtime?.routeToken)?.node || findScope(runtime?.routeToken)?.node !== current.node) scheduleBind(); } }, 1500);
+    const interval = setInterval(() => {
+      if (stopped) return;
+      if (!runtime || !current?.node || !initialBound) { scheduleBind(); return; }
+      const scope = findScope(runtime.routeToken), key = scope ? parentKey(parentOf(scope.value)) : '';
+      if (!scope || scope.node !== current.node || key !== current.key) scheduleBind();
+    }, 1500);
 
     return {
       async apply(state) {
