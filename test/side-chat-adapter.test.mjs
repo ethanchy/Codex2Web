@@ -36,28 +36,36 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
   };
   const modules = { zTux: { sideChatTabType }, tjIF: { LocalConversationSideChatTab }, XXJV: threadPanel,
     tSEg: { GD: routeToken }, QcW8: { yN: openSignal } };
-  const fakeRequire = id => { if (!(id in modules)) throw new Error(`missing ${id}`); return modules[id]; };
+  let requireCalls = 0;
+  const fakeRequire = id => { requireCalls++; if (!(id in modules)) throw new Error(`missing ${id}`); return modules[id]; };
   fakeRequire.e = async () => {};
+  fakeRequire.m = Object.fromEntries(Object.keys(modules).map(id => [id, () => {}]));
   globalThis.__fakeSideChatRequire = fakeRequire;
   const moduleUrl = `data:text/javascript,export const __webpack_require__=globalThis.__fakeSideChatRequire`;
   const element = { __reactFiber$fixture: { memoizedState: { memoizedState: { current: scope }, next: null }, return: null },
     getBoundingClientRect: () => ({ width: 800, height: 600 }), closest: () => null };
   const previous = { document: globalThis.document, MutationObserver: globalThis.MutationObserver };
+  let startupVisible = true, mutationCallback;
   globalThis.document = {
     body: {},
+    getElementById(id) { return id === 'root' ? { querySelector: selector => selector === '.startup-loader' && startupVisible ? {} : null } : null; },
     querySelectorAll(selector) { return selector.startsWith('script') ? [{ src: moduleUrl }] : [element]; },
   };
-  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.MutationObserver = class { constructor(callback) { mutationCallback = callback; } observe() {} disconnect() {} };
   try {
     await import(`${pathToFileURL(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js')).href}?test=${Date.now()}`);
     const sent = [];
     const adapter = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: state => sent.push(state) });
-    await wait(150);
     const state = { schema: 1, parent: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
       tabs: [{ type: 'side-conversation', key: 'local:local:child', tabId: 'sidechat:child', title: 'Temporary', tabKind: 'sidechat:client-child', durableRoute: null,
         content: { kind: 'side-conversation', clientThreadId: 'client-child', conversationId: 'child', hostId: 'local', persistent: false, durable: null, target: 'right' } }],
       activeKey: 'local:local:child', open: true };
-    assert.equal(await adapter.apply(state), true);
+    assert.equal(await adapter.apply(state), false);
+    await wait(120);
+    assert.equal(requireCalls, 0, 'official modules must stay untouched while the startup loader is visible');
+    assert.equal(tabs.length, 0);
+    startupVisible = false; mutationCallback();
+    await wait(150);
     assert.equal(tabs.length, 1);
     assert.equal(tabs[0].props.content.persistent, false);
     assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);
