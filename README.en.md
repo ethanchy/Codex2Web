@@ -103,6 +103,12 @@ Codex2Web handles the workspace add button and offers **Choose files** and **Cho
 
 Selected content is uploaded to `.codex2web/attachments/` on the host and then passed to the official editor as a local temporary path. Folder selection uploads the file collection returned by the browser; availability and folder-picking behavior depend on browser directory-picker support. Uploaded attachments are not removed by **Clear cache**.
 
+### Wide-screen conversation width
+
+When the viewport is at least 900px wide and the current pane is meaningfully wider than its conversation column, a width control appears in the chat toolbar. It opens a slider plus Narrow / Standard / Wide / Auto presets that adjust the shared width used by messages, code blocks, and the composer. The range is bounded by the current pane, up to 1600px.
+
+The choice is stored in the current browser. **Standard** removes the override and restores the official responsive width, while **Auto** continuously fills the available width of the current pane. Split views are evaluated per pane; mobile layouts and the official desktop app are unchanged.
+
 ## Project comparison
 
 The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) and [RyensX/OpenCodex](https://github.com/RyensX/OpenCodex). This compares their documented approaches, not performance benchmarks.
