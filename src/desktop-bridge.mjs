@@ -51,6 +51,8 @@ export class DesktopBridge extends EventEmitter {
           if (this.client !== client) return;
           this.client = null; this.state = 'disconnected'; this.emit('reset');
         });
+        try { await client.evaluate(fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js'), 'utf8')); }
+        catch (error) { this.log('info', `侧边聊天同步适配器未加载：${error.message}`); }
         this.snapshot = decode(await client.evaluate(fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'renderer-agent.js'), 'utf8')));
         this.client = client;
         this.state = 'ready';
@@ -65,7 +67,7 @@ export class DesktopBridge extends EventEmitter {
   }
   request(operation, args = []) {
     if (this.state !== 'ready' || !this.client) return Promise.reject(new Error('Codex 尚未连接；请先完成本地调试接口设置。'));
-    const allowed = ['call', 'connect', 'connectManager', 'subscribeWorker', 'unsubscribeWorker',
+    const allowed = ['call', 'connect', 'connectManager', 'subscribeWorker', 'unsubscribeWorker', 'applySideChatState',
       'send', 'sendBatch', 'closePort', 'closeClient', 'bootstrap', 'inspect'];
     if (!allowed.includes(operation)) return Promise.reject(new Error('Unsupported bridge operation'));
     return this.client.evaluate(`globalThis.__codex2webAgent[${JSON.stringify(operation)}](...${JSON.stringify(args)})`);

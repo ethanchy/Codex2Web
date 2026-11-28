@@ -16,6 +16,7 @@ import { ResourceCache, contentEncoding, pack, sendResource } from './assets.mjs
 import { upgradeSocket } from './websocket.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
+import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const clientPattern = /^[a-f0-9-]{36}$/;
@@ -59,6 +60,7 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
+  const sideChatStates = new Map();
   const port = options.port ?? 4237;
   let lan = Boolean((options.lan ?? auth.settings.network?.lan) && auth.settings.password);
   const listenHost = lan ? '::' : '127.0.0.1';
@@ -92,6 +94,14 @@ export async function startGateway(options = {}) {
     if (client.response.writableLength + (client.stream?.writableLength || 0) > 8 * 1024 * 1024) { client.response.destroy(); return; }
     (client.stream || client.response).write(`data: ${JSON.stringify(message)}\n\n`);
   }
+  function rememberSideChatState(state) {
+    const key = sideChatStateKey(state);
+    sideChatStates.delete(key); sideChatStates.set(key, state);
+    while (sideChatStates.size > 64) sideChatStates.delete(sideChatStates.keys().next().value);
+  }
+  function pushSideChatStates(client) {
+    for (const state of sideChatStates.values()) push(client, { type: 'side-chat-state', state });
+  }
   function requireClient(id, session) {
     const client = clients.get(id);
     if (!clientPattern.test(id || '') || !client || client.sessionId !== session.id) throw new Error('网页连接已失效，请刷新。');
@@ -123,9 +133,12 @@ export async function startGateway(options = {}) {
       ...(local ? { origin: proxyConfig.origin, port: proxyConfig.port, target: `127.0.0.1:${proxyConfig.port}` } : {}) };
   }
   async function native(body, client, bytes = Buffer.byteLength(JSON.stringify(body))) {
+    const sideChatOperation = body.operation === 'side-chat-state';
+    const sideChatState = sideChatOperation ? normalizeSideChatState(body.state) : null;
     const permitted = { call: ['call', [client.id, body.method, body.args]], connect: ['connect', [client.id, body.portId]],
       'connect-manager': ['connectManager', [client.id, body.portId, body.hostId, body.generation]],
       'subscribe-worker': ['subscribeWorker', [client.id, body.workerId]], 'unsubscribe-worker': ['unsubscribeWorker', [client.id, body.workerId]],
+      'side-chat-state': ['applySideChatState', [client.id, sideChatState]],
       send: ['send', [client.id, body.portId, body.data]], 'send-batch': ['sendBatch', [client.id, body.portId, body.data]], close: ['closePort', [client.id, body.portId]] };
     const entry = permitted[body.operation];
     if (!Object.hasOwn(permitted, body.operation) || client.pending >= 512 || client.pendingBytes + bytes > 16 * 1024 * 1024) throw new Error(Object.hasOwn(permitted, body.operation) ? '操作积压，请检查网络后重新连接。' : 'Unsupported operation');
@@ -146,7 +159,14 @@ export async function startGateway(options = {}) {
       finally { client.metrics.lastBridgeMs = performance.now() - started; }
     };
     try {
-      if (body.operation === 'call' || workerOperation) return await run();
+      if (body.operation === 'call' || workerOperation || sideChatOperation) {
+        const result = await run();
+        if (sideChatOperation) {
+          rememberSideChatState(sideChatState);
+          for (const peer of clients.values()) if (peer !== client) push(peer, { type: 'side-chat-state', state: sideChatState });
+        }
+        return result;
+      }
       let queue = client.portQueues.get(body.portId);
       if (!queue) { queue = { tail: Promise.resolve(), failed: null, pending: 0 }; client.portQueues.set(body.portId, queue); }
       queue.pending++;
@@ -157,10 +177,17 @@ export async function startGateway(options = {}) {
     } finally { client.pending--; client.pendingBytes -= bytes; }
   }
   bridge.on('event', message => {
+    if (message.type === 'side-chat-state') {
+      try {
+        const state = normalizeSideChatState(message.state); rememberSideChatState(state);
+        for (const client of clients.values()) push(client, { type: 'side-chat-state', state });
+      } catch (error) { bridge.log('error', `侧边聊天状态无效：${error.message}`); }
+      return;
+    }
     if (message.clientId) { const client = clients.get(message.clientId); if (client) push(client, message); }
     else for (const client of clients.values()) push(client, message);
   });
-  bridge.on('reset', () => { for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
+  bridge.on('reset', () => { sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
 
   async function connect() {
     if (bridge.state === 'ready') return;
@@ -214,7 +241,7 @@ export async function startGateway(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/bridge.js', '/mobile.css'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -339,6 +366,7 @@ export async function startGateway(options = {}) {
           res.once('close', () => stream.destroy());
         }
         push(client, { type: client.connections > 1 ? 'reset' : 'connected' });
+        pushSideChatStates(client);
         req.on('close', () => { if (client.response === res) { client.response = null; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), 10000); } });
         return;
       }
@@ -388,7 +416,7 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
-          html = html.replace('<head>', `<head><base href="/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
+          html = html.replace('<head>', `<head><base href="/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const value = await pack(data, contentEncoding(req.headers['accept-encoding']));
           res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store', 'Content-Length': value.data.length,
@@ -435,6 +463,7 @@ export async function startGateway(options = {}) {
         } else dispose(client.id);
       });
       peer.send({ type: 'connected' });
+      pushSideChatStates(client);
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
   }
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, false));

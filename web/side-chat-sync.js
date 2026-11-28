@@ -1,0 +1,204 @@
+(() => {
+  const schema = 1;
+  const retryChunks = [518418, 117392, 522926, 768444];
+  const skipKeys = new Set(['SideChatTab', 'retrySetup', '__proto__', 'prototype', 'constructor']);
+
+  function copy(value, depth = 0, seen = new WeakSet()) {
+    if (value == null || typeof value === 'boolean') return value;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'string') return value.slice(0, 16384);
+    if (typeof value !== 'object' || depth > 8 || seen.has(value)) return undefined;
+    seen.add(value);
+    if (Array.isArray(value)) return value.slice(0, 128).map(item => copy(item, depth + 1, seen)).filter(item => item !== undefined);
+    const output = {};
+    for (const [key, item] of Object.entries(value).slice(0, 128)) {
+      if (skipKeys.has(key) || typeof item === 'function' || typeof item === 'symbol') continue;
+      const next = copy(item, depth + 1, seen); if (next !== undefined) output[key] = next;
+    }
+    return output;
+  }
+
+  function parentOf(route) {
+    if (!['local-thread', 'chatgpt-thread'].includes(route?.routeKind)) return null;
+    const conversationId = route.conversationId || route.routeConversationId;
+    if (typeof conversationId !== 'string' || !conversationId) return null;
+    return { routeKind: route.routeKind, conversationId, hostId: typeof route.hostId === 'string' ? route.hostId : null };
+  }
+  const parentKey = parent => `${parent?.routeKind || ''}\0${parent?.hostId || ''}\0${parent?.conversationId || ''}`;
+  const visible = element => {
+    if (!element || element.closest?.('[data-app-shell-active-page="false"]')) return false;
+    const rect = element.getBoundingClientRect?.(); return Boolean(rect && rect.width > 0 && rect.height > 0);
+  };
+
+  globalThis.__codex2webInstallSideChatSync = function installSideChatSync(options = {}) {
+    let stopped = false, runtime = null, current = null, unsubscribe = null, applying = false, bindTimer = null;
+    let lastHash = '', initialBound = false;
+    const pending = new Map();
+    const status = { available: false, bound: false, error: '', parent: null, tabs: 0 };
+    const report = error => { status.error = String(error?.message || error).slice(0, 500); options.report?.(status.error); };
+
+    async function loadRuntime() {
+      if (runtime) return runtime;
+      let require;
+      for (const script of [...document.querySelectorAll('script[type="module"][src]')].reverse()) {
+        try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
+      }
+      if (!require) throw new Error('Official UI module loader is unavailable');
+      let side, component;
+      try { side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab; } catch {}
+      if (!side || !component) {
+        for (const chunk of retryChunks) {
+          try { await require.e(chunk); side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab; if (side && component) break; } catch {}
+        }
+      }
+      if (!side?.sideChatTabType || typeof component !== 'function') throw new Error('Official side chat modules are unavailable');
+      const threadPanel = require('XXJV'), routeToken = require('tSEg').GD, shell = require('QcW8');
+      const panel = threadPanel.A0('right');
+      if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
+      runtime = { require, side, component, threadPanel, routeToken, shell, panel };
+      status.available = true; status.error = '';
+      return runtime;
+    }
+
+    function scopeFrom(element, routeToken) {
+      const key = Object.getOwnPropertyNames(element || {}).find(name => name.startsWith('__reactFiber$'));
+      for (let fiber = key ? element[key] : null, depth = 0; fiber && depth < 140; fiber = fiber.return, depth++) {
+        for (let hook = fiber.memoizedState, index = 0; hook && index < 256; hook = hook.next, index++) {
+          for (const candidate of [hook.memoizedState, hook.memoizedState?.current]) {
+            if (candidate?.scope === routeToken && candidate?.node?.token === routeToken &&
+                typeof candidate.get === 'function' && typeof candidate.set === 'function' && typeof candidate.watch === 'function') return candidate;
+          }
+        }
+      }
+      return null;
+    }
+
+    function findScope(routeToken) {
+      const selector = '[data-app-shell-focus-area="right-panel"],[class*="transcriptContent-"],[data-app-shell-workspace-layout-toggle]';
+      const candidates = [...document.querySelectorAll(selector)].filter(visible);
+      for (const element of candidates) { const scope = scopeFrom(element, routeToken); if (parentOf(scope?.value)) return scope; }
+      return null;
+    }
+
+    function serializeTab(tab) {
+      const content = tab?.props?.content;
+      if (content?.kind === 'side-conversation' && typeof content.conversationId === 'string') {
+        const hostId = typeof content.hostId === 'string' ? content.hostId : null;
+        return { type: content.kind, key: `local:${encodeURIComponent(hostId || '')}:${encodeURIComponent(content.conversationId)}`, tabId: String(tab.tabId),
+          title: typeof tab.title === 'string' ? tab.title : '', tabKind: typeof tab.kind === 'string' ? tab.kind : null,
+          durableRoute: copy(tab.durableRoute) ?? null,
+          content: { kind: content.kind, clientThreadId: typeof content.clientThreadId === 'string' ? content.clientThreadId : null,
+            conversationId: content.conversationId, hostId, lockedCollaborationMode: copy(content.lockedCollaborationMode) ?? null,
+            persistent: Boolean(content.persistent), durable: copy(content.durable) ?? null,
+            openingFailed: Boolean(content.openingFailed), target: 'right', disableAutoFocus: true } };
+      }
+      if (content?.kind === 'work-side-conversation' && typeof content.sideChat?.conversationId === 'string') {
+        const sideChat = copy(content.sideChat);
+        return { type: content.kind, key: `work:${encodeURIComponent(sideChat.accountId || '')}:${encodeURIComponent(sideChat.conversationId)}`, tabId: String(tab.tabId),
+          title: typeof tab.title === 'string' ? tab.title : sideChat.title || '', tabKind: typeof tab.kind === 'string' ? tab.kind : null,
+          durableRoute: copy(tab.durableRoute) ?? null, content: { kind: content.kind, sideChat, target: 'right' } };
+      }
+      return null;
+    }
+
+    function snapshot(scope, tabs, active, open) {
+      const parent = parentOf(scope.value); if (!parent) return null;
+      const serialized = tabs.map(serializeTab).filter(Boolean);
+      const activeTab = serialized.find(tab => tab.tabId === active?.tabId);
+      return { schema, parent, tabs: serialized, activeKey: activeTab?.key || null, open: Boolean(activeTab && open) };
+    }
+
+    function publish(scope, tabs, active, open, initial = false) {
+      if (stopped || applying || current?.scope !== scope) return;
+      const state = snapshot(scope, tabs, active, open); if (!state) return;
+      const hash = JSON.stringify(state); status.tabs = state.tabs.length; status.parent = state.parent;
+      if (hash === lastHash) return;
+      lastHash = hash;
+      if (initial && !options.emitInitial) return;
+      Promise.resolve(options.send?.(state)).catch(report);
+    }
+
+    function observe(scope, rt) {
+      let first = true;
+      unsubscribe = scope.watch(({ get }) => {
+        const tabs = get(rt.panel.tabs$), active = get(rt.panel.activeTab$), open = get(rt.shell.yN);
+        const initial = first; first = false;
+        queueMicrotask(() => publish(scope, tabs, active, open, initial));
+      });
+    }
+
+    async function applyNow(state, scope, rt) {
+      if (parentKey(state.parent) !== parentKey(parentOf(scope.value))) return false;
+      applying = true;
+      try {
+        const local = scope.get(rt.panel.tabs$).map(tab => ({ tab, wire: serializeTab(tab) })).filter(item => item.wire);
+        const localByKey = new Map(local.map(item => [item.wire.key, item]));
+        const remoteKeys = new Set(state.tabs.map(tab => tab.key));
+        for (const remote of state.tabs) {
+          if (localByKey.has(remote.key)) continue;
+          const content = copy(remote.content);
+          if (remote.type === 'side-conversation') content.SideChatTab = rt.component;
+          rt.panel.openTab(scope, rt.side.sideChatTabType, { id: remote.tabId, kind: remote.tabKind || undefined,
+            title: remote.title, durableRoute: remote.durableRoute || undefined, props: { content }, target: 'right',
+            revealAndFocus: false, preserveFocus: true, openedInBackground: true });
+        }
+        for (const item of local) if (!remoteKeys.has(item.wire.key)) rt.panel.closeTab(scope, item.tab.tabId, { recordCloseUndo: false });
+        const refreshed = scope.get(rt.panel.tabs$).map(tab => ({ tab, wire: serializeTab(tab) })).filter(item => item.wire);
+        const active = refreshed.find(item => item.wire.key === state.activeKey);
+        if (active && state.open) rt.threadPanel.activateThreadPanelTab(scope, 'right', active.tab.tabId, { focusArea: 'right-panel' });
+        else if (!state.open) {
+          const localActive = serializeTab(scope.get(rt.panel.activeTab$));
+          if (localActive) rt.threadPanel.W3(scope, 'right');
+        }
+        const finalState = snapshot(scope, scope.get(rt.panel.tabs$), scope.get(rt.panel.activeTab$), scope.get(rt.shell.yN));
+        lastHash = finalState ? JSON.stringify(finalState) : JSON.stringify(state);
+        status.tabs = finalState?.tabs.length || 0;
+        return true;
+      } finally { applying = false; }
+    }
+
+    async function bind() {
+      if (stopped) return;
+      try {
+        const rt = await loadRuntime(), scope = findScope(rt.routeToken);
+        const key = scope ? parentKey(parentOf(scope.value)) : '';
+        if (!scope || current?.node === scope.node && current.key === key) return;
+        unsubscribe?.(); unsubscribe = null;
+        current = { scope, node: scope.node, key };
+        status.bound = true; status.parent = parentOf(scope.value);
+        const queued = pending.get(current.key);
+        if (queued) { pending.delete(current.key); await applyNow(queued, scope, rt); }
+        observe(scope, rt); initialBound = true;
+      } catch (error) { report(error); }
+    }
+
+    function scheduleBind() {
+      if (stopped || bindTimer) return;
+      bindTimer = setTimeout(() => { bindTimer = null; void bind(); }, 80);
+    }
+
+    const observer = new MutationObserver(scheduleBind);
+    const start = () => { if (stopped) return; observer.observe(document.body, { childList: true, subtree: true }); scheduleBind(); };
+    if (document.body) start(); else addEventListener('DOMContentLoaded', start, { once: true });
+    const interval = setInterval(() => {
+      if (stopped) return;
+      if (!runtime || !current?.node || !initialBound) { scheduleBind(); return; }
+      const scope = findScope(runtime.routeToken), key = scope ? parentKey(parentOf(scope.value)) : '';
+      if (!scope || scope.node !== current.node || key !== current.key) scheduleBind();
+    }, 1500);
+
+    return {
+      async apply(state) {
+        if (!state?.parent) return false;
+        const key = parentKey(state.parent); pending.set(key, state);
+        try {
+          const rt = await loadRuntime();
+          if (!current?.scope || current.key !== key) { scheduleBind(); return false; }
+          pending.delete(key); return await applyNow(state, current.scope, rt);
+        } catch (error) { report(error); return false; }
+      },
+      inspect: () => ({ ...status, pending: pending.size }),
+      stop() { stopped = true; clearInterval(interval); clearTimeout(bindTimer); observer.disconnect(); unsubscribe?.(); unsubscribe = null; current = null; },
+    };
+  };
+})();
