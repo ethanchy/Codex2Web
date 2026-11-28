@@ -101,6 +101,10 @@ At viewport widths up to 700px, the official **Hide sidebar** button collapses b
 
 In touch browsers, initial load, conversation switching / creation, and sidebar expansion no longer focus text-entry controls automatically, avoiding an unwanted keyboard from either the chat composer or a right-panel search field. Directly touching any input still focuses it. External-keyboard intent, mouse devices, and the official desktop app remain unchanged. Narrow mobile browsers that report touch points are covered even when their pointer media query is incomplete.
 
+### Collapsible touch composer
+
+Swipe down by roughly 52px from the main chat input to collapse the full composer into a flat bottom capsule and release more height for the conversation. Drafts, attachments, and the official editor instance remain mounted. Tap the capsule to restore the composer without opening the keyboard automatically. The collapsed preference follows in-page conversation changes until it is explicitly expanded; mouse devices and the official desktop app are unchanged.
+
 ### Browser attachments
 
 Codex2Web handles the workspace add button and offers **Choose files** and **Choose folder**. The picker belongs to the current browser device: a phone selects phone files, and another computer selects files from that computer, rather than opening the host desktop app's native dialog.

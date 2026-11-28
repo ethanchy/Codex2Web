@@ -40,6 +40,7 @@ WebSocket／HTTP 回退的保序与弱网模拟、双向压缩、版本资源缓
 - 侧边聊天同步当前验证目标为 App `26.1120.50957`（商店包 `26.1120.6357.0`）。它依赖官方 `ThreadPanel` 与 RouteScope 的运行时结构；更新后不兼容时会禁用该增强，不会替换或修改官方资源。
 - 侧聊适配器在官方 startup loader 退出前不导入或探测任何官方模块；收到的远端状态仅排队。模块调用前还会检查 Rspack 注册表，避免缺失模块探测打断首屏初始化。
 - 触屏自动聚焦抑制对主 composer 使用官方语义属性，并对侧栏搜索使用标准输入角色／类型，不依赖压缩 class 或文案；它不读取或修改输入内容和传输。
+- 移动 composer 收起依赖 `data-codex-composer-root`、`data-composer-placement`、`data-mcp-app-scroll-host` 和官方 footer padding 变量；这些语义边界变化时增强会失效为展开状态，不会删除编辑器内容。
 - 浏览器不能使用 Electron 的 `sentry-ipc://` 传输；CSP 会阻止这些遥测请求，控制台可能出现相关错误，但不影响 App Server 初始化。
 
 ## 访问范围
