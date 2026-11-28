@@ -367,7 +367,7 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
-  let mobileSidebarTimer, mobileLeftCloseButton, mobilePanelPromoting = false;
+  let mobileSidebarTimer, mobileLeftCloseButton;
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -447,14 +447,6 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);
-    if (rightOpen && threadLayout?.getAttribute('data-app-shell-workspace-layout') === 'split' && threadRightToggle?.getAttribute('aria-pressed') !== 'true' && !mobilePanelPromoting) {
-      mobilePanelPromoting = true;
-      setTimeout(() => {
-        try {
-          if (mobileSidebarMedia.matches && threadRightToggle.isConnected && threadRightToggle.getAttribute('aria-pressed') !== 'true') threadRightToggle.click();
-        } finally { mobilePanelPromoting = false; scheduleMobileSidebarSync(); }
-      }, 0);
-    }
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
