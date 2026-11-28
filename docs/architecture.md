@@ -107,7 +107,7 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 网页附件入口在捕获阶段拦截官方“添加文件等内容／Add files”按钮，阻止它向桌面 App 打开原生文件对话框。网页菜单创建普通多文件 input 或带 `webkitdirectory` 的目录 input；现有 change 适配先上传文件并记录 `File → 主机临时路径`，随后用带同一 File 对象的标准 drop 事件进入官方编辑器。这样官方代码继续通过 `getPathForFile()` 取得可供 App Host 使用的本地路径。
 
-宽屏对话宽度复用官方 `--thread-content-responsive-max-width` 变量，因此消息、代码块和 composer 同步变化。适配层按每个聊天工具栏 header 匹配水平位置最近的 transcript；尚无消息时回退到可见编辑器。只有 header 比内容宽至少 56px 时显示按钮，双分栏不会错误使用整个窗口宽度。选择保存在当前 Origin 的 localStorage；“标准”删除变量覆盖，“自动”将变量设为 `100%`，随当前 pane 的可用宽度伸缩。
+宽屏对话宽度复用官方 `--thread-content-responsive-max-width` 变量，因此消息、代码块和 composer 同步变化。适配层按每个聊天工具栏 header 匹配水平位置最近的 transcript；尚无消息时回退到可见编辑器。只有 viewport 至少 900px、`(pointer: fine)` 成立且 header 比内容宽至少 56px 时显示按钮；Android 平板等 coarse-pointer 设备沿用官方紧凑工具栏，不注入宽度按钮。双分栏不会错误使用整个窗口宽度。选择保存在当前 Origin 的 localStorage；“标准”删除变量覆盖，“自动”将变量设为 `100%`，随当前 pane 的可用宽度伸缩。
 
 侧边聊天不是 Electron preload 事件，而是每个 renderer 内独立的官方 `ThreadPanel` RouteScope 状态。`side-chat-sync.js` 从可见 React 树取得当前 RouteScope，使用官方 tab controller 观察并恢复 `side-conversation` 与 `work-side-conversation`。桌面 agent 和网页分别把白名单描述符交给网关；网关按父会话保留最多 64 份内存状态并广播给其他已认证客户端。状态包含会话标识、标题、临时／持久属性及 durable route，不包含消息正文，也不写入磁盘。
 

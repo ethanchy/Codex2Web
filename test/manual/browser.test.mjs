@@ -352,6 +352,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.match(browserAttachment.path, /attachments/);
   await client.evaluate('document.querySelector("#fixture-attachment-button").remove();document.querySelector("#fixture-attachment-editor").remove();document.querySelector("#codex2web-file-picker")?.remove();document.querySelector("#codex2web-folder-picker")?.remove();document.querySelector("#codex2web-attachment-menu")?.remove()');
   await client.command('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+  await client.command('Emulation.setTouchEmulationEnabled', { enabled: false });
   await client.evaluate('localStorage.removeItem("codex2web.conversationWidth");document.documentElement.style.removeProperty("--thread-content-responsive-max-width");window.installConversationWidthFixture()');
   await until(() => client.evaluate('Boolean(document.querySelector("#fixture-width-layout .codex2web-width-button:not([hidden])"))'));
   await client.evaluate('document.querySelector("#fixture-width-layout .codex2web-width-button").click()');
@@ -369,6 +370,10 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.evaluate('document.querySelector("#codex2web-width-panel .codex2web-width-presets button:nth-last-child(2)").click()');
   await until(() => client.evaluate('!document.documentElement.style.getPropertyValue("--thread-content-responsive-max-width")&&Math.round(document.querySelector("#fixture-transcript").getBoundingClientRect().width)===640'));
   assert.equal(await client.evaluate('localStorage.getItem("codex2web.conversationWidth")'), null);
+  await client.command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 10, configuration: 'mobile' });
+  await until(() => client.evaluate('document.querySelector("#fixture-width-layout .codex2web-width-button").hidden'));
+  await client.command('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await until(() => client.evaluate('!document.querySelector("#fixture-width-layout .codex2web-width-button").hidden'));
   await client.evaluate('document.querySelector("#fixture-width-layout").remove();document.querySelector("#codex2web-width-panel")?.remove()');
   await client.command('Emulation.clearDeviceMetricsOverride');
   assert.equal(await client.evaluate('window.opener === null'), true);

@@ -470,6 +470,7 @@
   mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
 
   const conversationWidthMedia = matchMedia('(min-width: 900px)');
+  const conversationWidthPointerMedia = matchMedia('(pointer: fine)');
   const conversationWidthKey = 'codex2web.conversationWidth';
   const conversationWidthText = (chinese, english) => (document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('zh') ? chinese : english;
   let conversationWidthTimer, conversationWidthPanel;
@@ -560,7 +561,7 @@
     const layouts = conversationLayouts();
     for (const header of toolbarHeaders()) {
       const layout = layoutForHeader(header, layouts), available = header.getBoundingClientRect().width;
-      const adjustable = conversationWidthMedia.matches && Boolean(layout) && (available - layout.width > 56 || conversationWidth && available > 540);
+      const adjustable = conversationWidthMedia.matches && conversationWidthPointerMedia.matches && Boolean(layout) && (available - layout.width > 56 || conversationWidth && available > 540);
       let button = header.querySelector(':scope > .codex2web-width-button');
       if (!button) {
         button = document.createElement('button'); button.type = 'button'; button.className = 'codex2web-width-button';
@@ -578,6 +579,7 @@
     if (!conversationWidthTimer) conversationWidthTimer = setTimeout(syncConversationWidthControls, 50);
   }
   conversationWidthMedia.addEventListener?.('change', scheduleConversationWidthSync);
+  conversationWidthPointerMedia.addEventListener?.('change', scheduleConversationWidthSync);
   addEventListener('resize', scheduleConversationWidthSync);
   document.addEventListener('click', event => { if (conversationWidthPanel && !conversationWidthPanel.contains(event.target) && !event.target.closest?.('.codex2web-width-button')) closeConversationWidthPanel(); }, true);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeConversationWidthPanel(); });
