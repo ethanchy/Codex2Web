@@ -80,7 +80,7 @@ body {
 
 .codex2web-width-button:hover,
 .codex2web-width-button:focus-visible,
-.codex2web-width-button.active {
+.codex2web-width-button[aria-pressed="true"] {
   background: #8882;
   opacity: 1;
   outline: none;
