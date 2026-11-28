@@ -95,7 +95,7 @@ The public protocol, host, and port must exactly match the browser address bar o
 
 ### Mobile sidebar
 
-At viewport widths up to 700px, the official **Hide sidebar** button collapses both the projects / chats sidebar and the leftmost application navigation rail. Opening the left navigation turns it into a viewport-sized overlay, disables its resize handle, and adds a close button at the top right. Opening the right tabs / files panel automatically invokes the official **Enter full view** action, leaving no conversation strip. Closing either panel restores the conversation unchanged. Desktop widths and the official desktop app are unaffected.
+At viewport widths up to 700px, the official **Hide sidebar** button collapses both the projects / chats sidebar and the leftmost application navigation rail. Opening the left navigation turns it into a viewport-sized overlay, disables its resize handle, and adds a close button at the top right. Selecting an existing conversation or **New chat** closes it only after the official navigation click has completed. Opening the right tabs / files panel automatically invokes the official **Enter full view** action, leaving no conversation strip. Desktop widths and the official desktop app are unaffected.
 
 ### Touch input focus
 

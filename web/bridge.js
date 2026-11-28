@@ -378,6 +378,13 @@
   function findSidebarToggle() {
     return [...document.querySelectorAll('button,[role="button"]')].find(element => sidebarToggleState(element));
   }
+  function isSidebarConversationNavigation(target, panel) {
+    const action = target instanceof Element ? target.closest('button,a,[role="button"],[role="link"]') : null;
+    if (!action || !panel?.contains(action)) return false;
+    if (action.getAttribute('data-interactive-row-button') === 'true') return true;
+    const label = sidebarLabel(action);
+    return /^(?:新聊天|new chat)$/i.test(label) || /(?:开始新聊天|start new chat)$/i.test(label);
+  }
   function syncMobileLeftClose(open) {
     if (!open) { mobileLeftCloseButton?.remove(); mobileLeftCloseButton = null; return; }
     if (mobileLeftCloseButton?.isConnected) return;
@@ -443,6 +450,16 @@
     if (!toggle || event.target !== toggle && !toggle.contains(event.target)) return;
     if (sidebarToggleState(toggle) === 'collapsed') document.documentElement.removeAttribute('data-c2w-full-sidebar-hidden');
     setTimeout(scheduleMobileSidebarSync, 0);
+  }, true);
+  document.addEventListener('click', event => {
+    if (!mobileSidebarMedia.matches || !document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open')) return;
+    const panel = document.querySelector('[data-c2w-mobile-left-panel]');
+    if (!isSidebarConversationNavigation(event.target, panel)) return;
+    const toggle = findSidebarToggle();
+    setTimeout(() => {
+      const current = toggle?.isConnected ? toggle : findSidebarToggle();
+      if (mobileSidebarMedia.matches && document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open') && sidebarToggleState(current) === 'expanded') current.click();
+    }, 0);
   }, true);
   mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
 

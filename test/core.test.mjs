@@ -48,6 +48,8 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(bridge, /data-c2w-mobile-(?:left|right)-panel-open/);
   assert.match(bridge, /data-c2w-mobile-panel-underlay/);
   assert.match(bridge, /data-app-shell-workspace-layout-toggle=.{0,20}right-panel/);
+  assert.match(bridge, /data-interactive-row-button/);
+  assert.match(bridge, /(?:开始新聊天|start new chat)/i);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+position:\s*fixed/is);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+\[role=["']separator["']\][^}]+display:\s*none/is);
   assert.match(css, /data-c2w-mobile-right-panel-open[^}]+data-c2w-mobile-thread-right-panel[^}]+width:\s*100%/is);

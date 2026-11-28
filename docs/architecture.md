@@ -117,6 +117,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 移动 composer 收起层只操作官方稳定语义边界：隐藏 `[data-codex-composer-root][data-composer-placement=thread]`，在同一 footer 流中插入胶囊，并在所属 `[data-mcp-app-scroll-host]` 上降低 `--thread-scroll-*-padding-bottom`。编辑器 DOM 没有卸载，草稿和附件状态仍由官方实例持有。手势必须从主 editor 开始、位于其滚动顶部、以向下为主并在 1.4 秒内超过 52px；横向、向上、短距离和非折叠文本选择均不触发。
 
-窄屏侧栏适配读取官方 frame 与 sidebar toggle，并定位 `.app-shell-left-panel`。左侧展开时把该 panel 设为 fixed viewport overlay、隐藏内部 `role=separator` resize handle，并在 body 注入独立关闭按钮调用原 toggle，因此不会留下不可点击的 resizer 覆盖层。右侧实际是会话 ThreadPanel：适配观察可见的 `aside[data-app-shell-focus-area=right-panel]` 与 `[data-app-shell-workspace-layout]`；split 模式出现时自动点击官方 `[data-app-shell-workspace-layout-toggle=right-panel]` 进入完整视图，同时以 CSS 隐藏主 thread layout 作为降级保证。右侧优先，两侧关闭或离开 700px 媒体条件后移除所有标记，官方 DOM 不卸载。
+窄屏侧栏适配读取官方 frame 与 sidebar toggle，并定位 `.app-shell-left-panel`。左侧展开时把该 panel 设为 fixed viewport overlay、隐藏内部 `role=separator` resize handle，并在 body 注入独立关闭按钮调用原 toggle，因此不会留下不可点击的 resizer 覆盖层。左面板内 `data-interactive-row-button=true` 的会话条目、主“新聊天”和项目内“开始新聊天”会在 click 完整传播后的下一任务调用原 toggle；项目行、设置、菜单和会话操作按钮不匹配。右侧实际是会话 ThreadPanel：适配观察可见的 `aside[data-app-shell-focus-area=right-panel]` 与 `[data-app-shell-workspace-layout]`；split 模式出现时自动点击官方 `[data-app-shell-workspace-layout-toggle=right-panel]` 进入完整视图，同时以 CSS 隐藏主 thread layout 作为降级保证。右侧优先，两侧关闭或离开 700px 媒体条件后移除所有标记，官方 DOM 不卸载。
 
 更多限制见 [compatibility.md](compatibility.md)。
