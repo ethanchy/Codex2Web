@@ -9,6 +9,65 @@
     Object.defineProperty(prototype, 'moveBefore', { configurable: true, writable: true,
       value(node, before) { return this.insertBefore(node, before ?? null); } });
   }
+  // App 26.1120 uses the newer URL.parse()/URL.canParse() static APIs while
+  // Android WebView 114 is otherwise capable of running the official UI.
+  const needsLegacyWasmCompat = typeof URL.parse !== 'function' || /(?:Chrome|Chromium)\/1(?:0\d|1[0-9])\./.test(navigator.userAgent);
+  if (typeof URL.parse !== 'function') Object.defineProperty(URL, 'parse', { configurable: true, writable: true,
+    value(input, base) { try { return base === undefined ? new URL(input) : new URL(input, base); } catch { return null; } } });
+  if (typeof URL.canParse !== 'function') Object.defineProperty(URL, 'canParse', { configurable: true, writable: true,
+    value(input, base) { try { base === undefined ? new URL(input) : new URL(input, base); return true; } catch { return false; } } });
+  let wasmCompatPending = needsLegacyWasmCompat, replayingFileReference = false;
+  const wasmCompatReady = (async () => {
+    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') return false;
+    const response = await fetch('/api/compat/highlighter-wasm');
+    if (!response.ok || response.status === 204) return false;
+    const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module, NativeInstance = WebAssembly.Instance;
+    try { new NativeModule(source); return false; } catch {}
+    const compiled = await WebAssembly.compile(source);
+    let isIdStart = () => 0, isIdContinue = () => 0;
+    const preparedInstance = await WebAssembly.instantiate(compiled, { env: {
+      is_id_start: (...args) => isIdStart(...args), is_id_continue: (...args) => isIdContinue(...args),
+    } });
+    const sameSource = value => {
+      let bytes;
+      if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+      else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      else return false;
+      if (bytes.byteLength !== source.byteLength) return false;
+      for (let index = 0; index < bytes.byteLength; index++) if (bytes[index] !== source[index]) return false;
+      return true;
+    };
+    function CompatibleModule(value) {
+      if (!new.target) return Reflect.apply(NativeModule, this, [value]);
+      if (sameSource(value)) return compiled;
+      return Reflect.construct(NativeModule, [value], new.target === CompatibleModule ? NativeModule : new.target);
+    }
+    function CompatibleInstance(module, imports) {
+      if (!new.target) return Reflect.apply(NativeInstance, this, [module, imports]);
+      if (module === compiled) {
+        isIdStart = typeof imports?.env?.is_id_start === 'function' ? imports.env.is_id_start : () => 0;
+        isIdContinue = typeof imports?.env?.is_id_continue === 'function' ? imports.env.is_id_continue : () => 0;
+        return preparedInstance;
+      }
+      return Reflect.construct(NativeInstance, [module, imports], new.target === CompatibleInstance ? NativeInstance : new.target);
+    }
+    CompatibleModule.prototype = NativeModule.prototype; Object.setPrototypeOf(CompatibleModule, NativeModule);
+    CompatibleInstance.prototype = NativeInstance.prototype; Object.setPrototypeOf(CompatibleInstance, NativeInstance);
+    Object.defineProperty(WebAssembly, 'Module', { configurable: true, writable: true, value: CompatibleModule });
+    Object.defineProperty(WebAssembly, 'Instance', { configurable: true, writable: true, value: CompatibleInstance });
+    return true;
+  })().catch(() => false).finally(() => { wasmCompatPending = false; });
+  Object.defineProperty(globalThis, '__C2W_WASM_COMPAT_READY__', { value: wasmCompatReady });
+  document.addEventListener('click', event => {
+    if (!wasmCompatPending || replayingFileReference || event.button !== 0) return;
+    const reference = event.target?.closest?.('[data-file-reference]');
+    if (!reference) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    void wasmCompatReady.finally(() => {
+      if (!reference.isConnected) return;
+      replayingFileReference = true; try { reference.click(); } finally { replayingFileReference = false; }
+    });
+  }, true);
   const NativeSocket = window.WebSocket;
   const listeners = new Map();
   const ports = new Map();

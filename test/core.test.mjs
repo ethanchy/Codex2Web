@@ -41,6 +41,20 @@ test('conversation width highlight follows the open panel rather than a saved wi
   assert.doesNotMatch(css, /\.codex2web-width-button\.active/);
   assert.match(css, /\.codex2web-width-button\[aria-pressed=["']true["']\]/);
 });
+test('legacy WebViews receive URL and asynchronous WASM compatibility', () => {
+  const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
+  const server = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'server.mjs'), 'utf8');
+  assert.match(bridge, /typeof URL\.parse !== ['"]function['"]/);
+  assert.match(bridge, /URL, ['"]parse['"][^]+new URL\(input, base\)[^]+catch \{ return null; \}/);
+  assert.match(bridge, /typeof URL\.canParse !== ['"]function['"]/);
+  assert.match(bridge, /URL, ['"]canParse['"][^]+catch \{ return false; \}/);
+  assert.match(bridge, /WebAssembly\.compile\(source\)/);
+  assert.match(bridge, /WebAssembly\.instantiate\(compiled/);
+  assert.match(bridge, /Object\.defineProperty\(WebAssembly, ['"]Instance['"]/);
+  assert.match(bridge, /__C2W_WASM_COMPAT_READY__/);
+  assert.match(server, /api\/compat\/highlighter-wasm/);
+  assert.match(server, /new WebAssembly\.Module/);
+});
 test('narrow side panels hide their conversation underlay and occupy the full workspace', () => {
   const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
   const css = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'mobile.css'), 'utf8');
