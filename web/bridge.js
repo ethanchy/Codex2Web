@@ -117,6 +117,7 @@
   let sending = false, drainTimer, socketFailure;
   let socketEstablished = false, pageClosed = false, pageSuspended = false;
   const reconnectWindow = 10 * 60 * 1000;
+  const transportError = message => Object.assign(new Error(message), { c2wTransportDisconnected: true });
 
   function queueMetrics() {
     metrics.pending = pending.size; metrics.queued = socketQueue.length;
@@ -247,7 +248,12 @@
   function relay(port, id, nativeReady = Promise.resolve()) {
     const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
-    const failed = error => { if (!ports.has(id)) return; clearTimeout(entry.timer); entry.batch = []; entry.bytes = 0; showNotice(error.message, true); port.close(); ports.delete(id); };
+    const failed = error => {
+      if (!ports.has(id)) return;
+      clearTimeout(entry.timer); entry.batch = []; entry.bytes = 0;
+      if (error?.c2wTransportDisconnected) return;
+      showNotice(error.message, true); port.close(); ports.delete(id);
+    };
     async function flush() {
       entry.timer = null;
       if (entry.flushing || !entry.batch.length || pageClosed) return;
@@ -318,9 +324,10 @@
   function failSocket(message, retry = true) {
     connected = false;
     clearTimeout(drainTimer); drainTimer = null;
-    for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error(message)); }
+    const error = transportError(message);
+    for (const item of pending.values()) { clearTimeout(item.timer); item.reject(error); }
     pending.clear();
-    for (const item of socketQueue.splice(0)) { clearTimeout(item.timer); outgoingBytes = Math.max(0, outgoingBytes - item.bytes); item.reject(new Error(message)); }
+    for (const item of socketQueue.splice(0)) { clearTimeout(item.timer); outgoingBytes = Math.max(0, outgoingBytes - item.bytes); item.reject(error); }
     queueMetrics();
     socketFailure = message;
     if (!pageClosed) showNotice(retry ? `${message} 正在自动重新连接。` : message, true);
