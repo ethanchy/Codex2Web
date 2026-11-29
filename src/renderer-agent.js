@@ -201,6 +201,7 @@
   sideChatReady = Promise.resolve().then(() => globalThis.__codex2webInstallSideChatSync?.({
     source: 'desktop', emitInitial: true,
     send: state => emit({ type: 'side-chat-state', state }),
+    onParentChange: conversation => emit({ type: 'recent-conversation', conversation }),
     report: message => { sideChatError = String(message); },
   }) || null).then(sync => {
     if (stopped) sync?.stop?.(); else sideChatSync = sync;

@@ -121,6 +121,10 @@ The choice is stored in the current browser. **Standard** removes the override a
 
 When the desktop App and a browser show the same parent conversation, temporary local side chats, durable side chats, and ChatGPT workspace side chats synchronize their open, closed, and active state. If the other renderer is on a different conversation, the gateway retains the state in memory and applies it when that parent conversation is opened.
 
+### Recent conversation resume
+
+When the desktop App or any browser client enters a main conversation, the gateway persistently stores that global most-recent route. Refreshing, signing in again, or opening the workspace from another device resumes it by matching the official sidebar row by conversationId and invoking its native navigation action when the page would otherwise start at Home / New chat. With simultaneous devices, the latest main-conversation navigation wins. Invalid, missing, or currently unavailable rows are never guessed by title and leave the official initial page unchanged.
+
 Synchronization carries parent/child conversation identifiers, titles, and the official layout metadata needed to restore the tab; it does not copy message bodies. Messages continue through the official App transport. This adapter reuses the current official `ThreadPanel` runtime API. If an App update changes that API, side-chat synchronization stops safely while ordinary chat remains available, and no App file is modified.
 
 ## Project comparison

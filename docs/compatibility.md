@@ -58,6 +58,8 @@ Sakura Frp 等原始 TCP 隧道可使用独立外部代理入口。该入口仅�
 
 宽屏网页通过官方聊天工具栏和 `transcriptContent-*` 语义前缀识别 pane；新聊天没有 transcript 时使用 composer 宽度。若未来官方移除共享宽度变量或工具栏无障碍名称，按钮会隐藏并保留官方布局，不猜测其他容器。
 
+最近会话恢复依赖官方 RouteScope token、`data-interactive-row-button` 会话行和 React fiber 中的 conversationId／thread-id props。官方模块不可用或 15 秒内没有出现精确 ID 行时，恢复会停用并保留首页／新聊天；不会回退到按标题点击侧栏。
+
 ## 排障
 
 优先查看启动中心的“连接诊断”。报告问题时提供系统、Node.js、App 版本及复现步骤。可用 `npm run doctor` 检查安装包结构；这个检查不是完整功能兼容认证。
