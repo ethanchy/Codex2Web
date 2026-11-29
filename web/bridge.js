@@ -498,9 +498,6 @@
     const threadRightPanel = [...document.querySelectorAll('aside[data-app-shell-focus-area="right-panel"]')].find(element => {
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[data-app-shell-active-page="false"]');
     }) || null;
-    const threadRightHeader = [...document.querySelectorAll('div[data-app-shell-focus-area="right-panel"]')].find(element => {
-      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 100 && rect.height > 20 && rect.height < 100 && rect.top < 150 && style.display !== 'none';
-    }) || null;
     const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
@@ -516,9 +513,8 @@
     document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
     for (const element of document.querySelectorAll('[data-c2w-mobile-left-panel]')) if (element !== leftPanel) element.removeAttribute('data-c2w-mobile-left-panel');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-panel]')) if (element !== threadRightPanel) element.removeAttribute('data-c2w-mobile-thread-right-panel');
-    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-header]')) if (element !== threadRightHeader) element.removeAttribute('data-c2w-mobile-thread-right-header');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
-    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightHeader?.setAttribute('data-c2w-mobile-thread-right-header', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
     const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);

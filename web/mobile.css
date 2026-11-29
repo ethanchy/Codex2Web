@@ -285,17 +285,6 @@ body {
     background: var(--color-surface, Canvas) !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-header] {
-    box-sizing: border-box !important;
-    position: fixed !important;
-    inset-block-start: 0 !important;
-    inset-inline: 0 !important;
-    z-index: 2147483501 !important;
-    width: 100vw !important;
-    max-width: none !important;
-    background: var(--color-surface, Canvas) !important;
-  }
-
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-redundant-control] {
     display: none !important;
   }
