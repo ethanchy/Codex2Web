@@ -285,15 +285,15 @@ body {
     background: var(--color-surface, Canvas) !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-header] {
-    box-sizing: border-box !important;
-    position: fixed !important;
-    inset-block-start: 0 !important;
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-content] {
     inset-inline: 0 !important;
-    z-index: 2147483501 !important;
-    width: 100vw !important;
+    width: 100% !important;
+    min-width: 0 !important;
     max-width: none !important;
-    background: var(--color-surface, Canvas) !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-new-tab] {
+    padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
   }
 
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-redundant-control] {

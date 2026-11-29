@@ -67,14 +67,18 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(bridge, /(?:开始新聊天|start new chat)/i);
   assert.match(bridge, /data-c2w-mobile-right-redundant-control/);
   assert.match(bridge, /data-c2w-mobile-right-full-toggle/);
-  assert.match(bridge, /data-c2w-mobile-thread-right-header/);
+  assert.match(bridge, /data-c2w-mobile-thread-right-content/);
+  assert.match(bridge, /data-c2w-mobile-right-new-tab/);
+  assert.doesNotMatch(bridge, /data-c2w-mobile-thread-right-header/);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+position:\s*fixed/is);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+\[role=["']separator["']\][^}]+display:\s*none/is);
   assert.match(css, /data-c2w-mobile-right-panel-open[^}]+data-c2w-mobile-thread-right-panel[^}]+width:\s*100vw/is);
   assert.match(css, /data-c2w-mobile-right-panel-open[^}]+data-c2w-mobile-panel-underlay/is);
   assert.match(css, /data-c2w-mobile-right-redundant-control[^}]+display:\s*none/is);
   assert.match(css, /data-c2w-mobile-right-full-toggle[^}]+width:\s*32px/is);
-  assert.match(css, /data-c2w-mobile-thread-right-header[^}]+position:\s*fixed[^}]+width:\s*100vw/is);
+  assert.match(css, /data-c2w-mobile-thread-right-content[^}]+width:\s*100%/is);
+  assert.match(css, /data-c2w-mobile-right-new-tab[^}]+padding-block-start/is);
+  assert.doesNotMatch(css, /data-c2w-mobile-thread-right-header/);
 });
 test('wire format preserves typed arrays, large integers and undefined values', () => {
   const input = { data: new Uint8Array([0, 1, 255]), large: 9999999999999999999n, missing: undefined, nested: [undefined, new Int16Array([-8, 30])] };
