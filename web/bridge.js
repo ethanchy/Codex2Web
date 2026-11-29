@@ -535,14 +535,15 @@
     document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-redundant-control]')) element.removeAttribute('data-c2w-mobile-right-redundant-control');
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-full-toggle]')) if (element !== threadRightToggle) element.removeAttribute('data-c2w-mobile-right-full-toggle');
-    if (rightOpen) {
-      threadRightToggle?.setAttribute('data-c2w-mobile-right-full-toggle', '');
+    if (mobileSidebarMedia.matches) {
       for (const control of document.querySelectorAll('button,[role="button"],[role="menuitem"]')) {
         const rect = control.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0 || rect.top > 110 || control === threadRightToggle) continue;
-        if (/^(?:返回|前进|编辑|新聊天|back|forward|edit|new chat)$/i.test(sidebarLabel(control))) control.setAttribute('data-c2w-mobile-right-redundant-control', '');
+        const label = sidebarLabel(control);
+        if (/^(?:返回|前进|新聊天|back|forward|new chat)$/i.test(label) || rightOpen && /^(?:编辑|edit)$/i.test(label)) control.setAttribute('data-c2w-mobile-right-redundant-control', '');
       }
     }
+    if (rightOpen) threadRightToggle?.setAttribute('data-c2w-mobile-right-full-toggle', '');
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);

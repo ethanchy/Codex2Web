@@ -296,7 +296,7 @@ body {
     padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-redundant-control] {
+  html [data-c2w-mobile-right-redundant-control] {
     display: none !important;
   }
 
