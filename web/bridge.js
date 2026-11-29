@@ -1,59 +1,6 @@
 (() => {
   const cfg = window.__C2W_CONFIG__;
   if (!cfg) return;
-  const browserErrorBuffer = [];
-  let browserDiagnosticPosts = 0, lastBrowserDiagnostic = '', markdownFailureObserver;
-  let wasmCompatState = 'uninitialized', wasmCompatSourceBytes = 0, wasmCompatMatches = 0, wasmCompatInstanceMatches = 0;
-  const diagnosticString = value => {
-    if (value instanceof Error) return `${value.name}: ${value.message}${value.stack ? `\n${value.stack}` : ''}`.slice(0, 4000);
-    if (typeof value === 'string') return value.slice(0, 4000);
-    try { return (JSON.stringify(value) ?? String(value)).slice(0, 4000); } catch { return Object.prototype.toString.call(value); }
-  };
-  const diagnosticCapabilities = (extra = {}) => {
-    let cssAnchor = false;
-    try { cssAnchor = typeof CSS !== 'undefined' && CSS.supports?.('anchor-name: --c2w-probe') === true; } catch {}
-    return {
-      userAgent: navigator.userAgent || '', platform: navigator.platform || '', language: navigator.language || '',
-      maxTouchPoints: navigator.maxTouchPoints || 0, deviceMemory: navigator.deviceMemory || 0,
-      innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio,
-      screenWidth: screen.width, screenHeight: screen.height, visualWidth: globalThis.visualViewport?.width || 0,
-      visualHeight: globalThis.visualViewport?.height || 0, visualScale: globalThis.visualViewport?.scale || 0,
-      pointerFine: matchMedia('(pointer: fine)').matches, pointerCoarse: matchMedia('(pointer: coarse)').matches,
-      hover: matchMedia('(hover: hover)').matches, narrow: matchMedia('(max-width: 700px)').matches,
-      width900: matchMedia('(min-width: 900px)').matches, orientation: screen.orientation?.type || '',
-      documentZoom: getComputedStyle(document.documentElement).zoom || '', bodyZoom: document.body ? getComputedStyle(document.body).zoom || '' : '',
-      replaceAll: typeof String.prototype.replaceAll === 'function', arrayAt: typeof Array.prototype.at === 'function',
-      flatMap: typeof Array.prototype.flatMap === 'function', structuredClone: typeof globalThis.structuredClone === 'function',
-      compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function',
-      urlParse: typeof URL.parse === 'function', urlCanParse: typeof URL.canParse === 'function', cssAnchor,
-      wasmCompatState, wasmCompatSourceBytes, wasmCompatMatches, wasmCompatInstanceMatches,
-      ...extra,
-    };
-  };
-  function postBrowserDiagnostic(kind, messages = browserErrorBuffer, force = false, extra = {}) {
-    const selected = messages.slice(-8).map(diagnosticString), signature = `${kind}\n${selected.join('\n')}`;
-    if ((!force && browserDiagnosticPosts >= 12) || signature === lastBrowserDiagnostic) return;
-    lastBrowserDiagnostic = signature; browserDiagnosticPosts++;
-    void fetch('/api/browser-diagnostic', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },
-      body: JSON.stringify({ clientId: cfg.clientId, kind, messages: selected, capabilities: diagnosticCapabilities(extra) }) }).catch(() => {});
-  }
-  function rememberBrowserError(kind, values) {
-    const message = values.map(diagnosticString).join(' ').slice(0, 4000);
-    browserErrorBuffer.push(message); if (browserErrorBuffer.length > 12) browserErrorBuffer.shift();
-    postBrowserDiagnostic(kind, [message]);
-  }
-  const nativeConsoleError = console.error;
-  try { console.error = function(...values) { rememberBrowserError('console-error', values); return Reflect.apply(nativeConsoleError, this, values); }; } catch {}
-  addEventListener('error', event => rememberBrowserError('window-error', [event.error || event.message]));
-  addEventListener('unhandledrejection', event => rememberBrowserError('unhandled-rejection', [event.reason]));
-  const markdownFailurePattern = /Markdown.{0,40}(?:无法渲染|failed to render|couldn.t render|unable to render)/i;
-  function reportMarkdownFailure(node, existing = false) {
-    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    if (!element || !markdownFailurePattern.test(element.textContent || '')) return false;
-    const rect = element.getBoundingClientRect?.();
-    postBrowserDiagnostic('markdown-fallback', browserErrorBuffer, true, { existingFailure: existing, failureWidth: rect?.width || 0, failureHeight: rect?.height || 0, failureTop: rect?.top || 0 });
-    return true;
-  }
   // Newer App bundles use ParentNode.moveBefore(), while otherwise capable
   // Chromium-based browsers can predate that DOM API. Moving with
   // insertBefore is sufficient for the browser-hosted UI fallback.
@@ -70,16 +17,12 @@
   if (typeof URL.canParse !== 'function') Object.defineProperty(URL, 'canParse', { configurable: true, writable: true,
     value(input, base) { try { base === undefined ? new URL(input) : new URL(input, base); return true; } catch { return false; } } });
   let wasmCompatPending = needsLegacyWasmCompat, replayingFileReference = false;
-  wasmCompatState = needsLegacyWasmCompat ? 'starting' : 'not-needed';
   const wasmCompatReady = (async () => {
-    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') { wasmCompatState = 'unavailable'; return false; }
-    wasmCompatState = 'fetching';
+    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') return false;
     const response = await fetch('/api/compat/highlighter-wasm');
-    if (!response.ok || response.status === 204) { wasmCompatState = `fetch-${response.status}`; return false; }
+    if (!response.ok || response.status === 204) return false;
     const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module, NativeInstance = WebAssembly.Instance;
-    wasmCompatSourceBytes = source.byteLength;
-    try { new NativeModule(source); wasmCompatState = 'native-supported'; return false; } catch {}
-    wasmCompatState = 'compiling';
+    try { new NativeModule(source); return false; } catch {}
     const compiled = await WebAssembly.compile(source);
     let isIdStart = () => 0, isIdContinue = () => 0;
     const preparedInstance = await WebAssembly.instantiate(compiled, { env: {
@@ -96,8 +39,7 @@
     };
     function CompatibleModule(value) {
       if (!new.target) return Reflect.apply(NativeModule, this, [value]);
-      if (sameSource(value)) { wasmCompatMatches++; wasmCompatState = 'reused-module'; return compiled; }
-      wasmCompatState = `miss-${value?.byteLength ?? value?.length ?? 'unknown'}`;
+      if (sameSource(value)) return compiled;
       return Reflect.construct(NativeModule, [value], new.target === CompatibleModule ? NativeModule : new.target);
     }
     function CompatibleInstance(module, imports) {
@@ -105,7 +47,7 @@
       if (module === compiled) {
         isIdStart = typeof imports?.env?.is_id_start === 'function' ? imports.env.is_id_start : () => 0;
         isIdContinue = typeof imports?.env?.is_id_continue === 'function' ? imports.env.is_id_continue : () => 0;
-        wasmCompatInstanceMatches++; wasmCompatState = 'reused-instance'; return preparedInstance;
+        return preparedInstance;
       }
       return Reflect.construct(NativeInstance, [module, imports], new.target === CompatibleInstance ? NativeInstance : new.target);
     }
@@ -113,10 +55,8 @@
     CompatibleInstance.prototype = NativeInstance.prototype; Object.setPrototypeOf(CompatibleInstance, NativeInstance);
     Object.defineProperty(WebAssembly, 'Module', { configurable: true, writable: true, value: CompatibleModule });
     Object.defineProperty(WebAssembly, 'Instance', { configurable: true, writable: true, value: CompatibleInstance });
-    wasmCompatState = 'installed';
     return true;
-  })().catch(error => { wasmCompatState = `error-${error?.name || 'unknown'}`; rememberBrowserError('wasm-compat-error', [error]); return false; })
-    .finally(() => { wasmCompatPending = false; postBrowserDiagnostic('wasm-compat-state', [wasmCompatState], true); });
+  })().catch(() => false).finally(() => { wasmCompatPending = false; });
   Object.defineProperty(globalThis, '__C2W_WASM_COMPAT_READY__', { value: wasmCompatReady });
   document.addEventListener('click', event => {
     if (!wasmCompatPending || replayingFileReference || event.button !== 0) return;
@@ -805,18 +745,11 @@
     uploadFiles(files).then(() => event.target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))).catch(error => showNotice(error.message, true));
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    markdownFailureObserver = new MutationObserver(mutations => {
-      for (const mutation of mutations) for (const node of mutation.addedNodes) {
-        if (reportMarkdownFailure(node)) return;
-      }
-    });
-    markdownFailureObserver.observe(document.body, { childList: true, subtree: true });
-    reportMarkdownFailure(document.body, true);
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => { markdownFailureObserver?.disconnect(); sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
+    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {

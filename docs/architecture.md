@@ -109,8 +109,6 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 宽屏对话宽度复用官方 `--thread-content-responsive-max-width` 变量，因此消息、代码块和 composer 同步变化。适配层按每个聊天工具栏 header 匹配水平位置最近的 transcript；尚无消息时回退到可见编辑器。只有 header 比内容宽至少 56px 时显示按钮，双分栏不会错误使用整个窗口宽度。选择保存在当前 Origin 的 localStorage；“标准”删除变量覆盖，“自动”将变量设为 `100%`，随当前 pane 的可用宽度伸缩。
 
-网页兼容诊断在 bridge 注入最早阶段保留定长的控制台错误、全局异常和未处理 Promise rejection；检测到官方 Markdown 错误边界后，把最近错误与布尔型浏览器能力通过已认证、带 CSRF 且绑定 clientId 的同源端点写入网关级定长内存环。服务端限制诊断条数、字符串长度和 capability 键，不持久化、不主动采集回答正文，并只向本机会话或该远端会话自身的 `/api/status` 返回。内存环不会随浏览器 client 的短时断开而删除，但会在网关重启时清空。
-
 兼容层在官方脚本执行前补齐 `URL.parse()` 与 `URL.canParse()`：前者使用 `new URL()` 并在无效输入时返回 `null`，后者返回布尔值。App 26.1120 的 Markdown 文件 mention 会直接调用 `URL.parse()`，而 Android WebView Chromium 114 尚未实现该静态方法；只在缺失时定义，不覆盖新浏览器原生实现。
 
 同一旧 WebView 禁止主线程通过 `new WebAssembly.Module()` 同步编译或通过 `new WebAssembly.Instance()` 同步实例化超过 4 KiB 的模块。网关从官方 `416112.*.js` 只读提取内嵌语法高亮 WASM，校验 magic 与大小后通过认证 GET 端点提供；兼容层在页面启动时用 `WebAssembly.compile()` 与 `WebAssembly.instantiate()` 异步预编译、预实例化。模块构造只对字节完全一致的请求返回预编译模块；实例构造只对同一模块返回预实例化对象，并把两个字符分类代理绑定到官方传入的真实回调。准备期间点击工作区文件会短暂等待并自动重放；新浏览器或其他 WASM 模块仍使用原生构造器。官方 ASAR 和磁盘资源不修改。

@@ -41,18 +41,6 @@ test('conversation width highlight follows the open panel rather than a saved wi
   assert.doesNotMatch(css, /\.codex2web-width-button\.active/);
   assert.match(css, /\.codex2web-width-button\[aria-pressed=["']true["']\]/);
 });
-test('browser rendering diagnostics are bounded, authenticated and memory-only', () => {
-  const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
-  const server = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'server.mjs'), 'utf8');
-  assert.match(bridge, /X-C2W-CSRF[^\n]+cfg\.csrf/);
-  assert.match(bridge, /markdown-fallback/);
-  assert.match(bridge, /browserErrorBuffer\.length\s*>\s*12/);
-  assert.match(server, /api\/browser-diagnostic[^]+requireClient\(body\.clientId,\s*session\)/);
-  assert.match(server, /browserDiagnostics\.length\s*>\s*12/);
-  assert.match(server, /browserDiagnostics\.length\s*>\s*64/);
-  assert.match(server, /item\.sessionId\s*===\s*session\.id/);
-  assert.doesNotMatch(server, /browserDiagnostics[^\n]+writeFile/);
-});
 test('legacy WebViews receive URL and asynchronous WASM compatibility', () => {
   const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
   const server = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'server.mjs'), 'utf8');
