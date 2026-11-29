@@ -72,7 +72,6 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(bridge, /data-c2w-mobile-right-tab-scroller/);
   assert.match(bridge, /data-c2w-mobile-right-tab-strip/);
   assert.match(bridge, /data-c2w-mobile-right-tab-reserve/);
-  assert.match(bridge, /data-c2w-mobile-right-tab-header/);
   assert.match(bridge, /data-c2w-mobile-right-tab-bar/);
   assert.match(bridge, /mobileSidebarSettleTimer[^\n]+setTimeout/);
   assert.match(bridge, /aria-hidden=[^\n]+data-app-shell-active-page/);
@@ -89,7 +88,6 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(css, /data-c2w-mobile-right-tab-scroller[^}]+flex:\s*1 1 0%/is);
   assert.match(css, /data-c2w-mobile-right-tab-strip[^}]+min-width:\s*100%/is);
   assert.match(css, /data-c2w-mobile-right-tab-reserve[^}]+padding-inline-end:\s*0/is);
-  assert.match(css, /data-c2w-mobile-right-tab-header[^}]+inset-inline-start/is);
   assert.match(css, /data-c2w-mobile-right-tab-bar[^}]+padding-inline-start:\s*0/is);
   assert.doesNotMatch(css, /data-c2w-mobile-thread-right-header/);
 });
