@@ -115,6 +115,12 @@ body {
   outline-offset: 2px;
 }
 
+@media (min-width: 701px) {
+  [data-app-shell-main-titlebar][class~="me-[anchor-size(--titlebar-end-controls_inline)]"] {
+    margin-inline-end: var(--c2w-titlebar-end-width, anchor-size(--titlebar-end-controls inline));
+  }
+}
+
 .codex2web-width-button {
   flex: none;
   align-self: center;

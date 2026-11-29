@@ -395,8 +395,36 @@
     button.onclick = event => { event.preventDefault(); event.stopPropagation(); findSidebarToggle()?.click(); };
     document.body.append(button); mobileLeftCloseButton = button;
   }
+  // Some browsers resolve the shell's anchor-size() end margin to zero.
+  // Mirror the anchor's border box in CSS pixels, including its end padding.
+  const titlebarEndSelector = '[data-app-shell-header-slot="end"] [class~="[anchor-name:--titlebar-end-controls]"]';
+  const titlebarEndOwners = new Map();
+  const titlebarEndObserver = typeof ResizeObserver === 'function' && new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const bar = titlebarEndOwners.get(entry.target);
+      const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.target.offsetWidth;
+      bar?.style.setProperty('--c2w-titlebar-end-width', width + 'px');
+    }
+  });
+  function syncTitlebarEndWidths() {
+    if (!titlebarEndObserver) return;
+    for (const [anchor, bar] of titlebarEndOwners) {
+      if (anchor.isConnected && anchor.matches(titlebarEndSelector) && anchor.closest('[data-app-shell-titlebar]') === bar) continue;
+      titlebarEndObserver.unobserve(anchor);
+      titlebarEndOwners.delete(anchor);
+      bar.style.removeProperty('--c2w-titlebar-end-width');
+    }
+    for (const anchor of document.querySelectorAll(titlebarEndSelector)) {
+      if (titlebarEndOwners.has(anchor)) continue;
+      const bar = anchor.closest('[data-app-shell-titlebar]');
+      if (!bar) continue;
+      titlebarEndOwners.set(anchor, bar);
+      titlebarEndObserver.observe(anchor, { box: 'border-box' });
+    }
+  }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;
+    syncTitlebarEndWidths();
     const toggle = findSidebarToggle();
     const navigation = document.querySelector('[aria-label="应用导航"],[aria-label="App navigation"]');
     const frame = document.querySelector('[data-app-shell-frame]');
@@ -662,7 +690,7 @@
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
+    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {
