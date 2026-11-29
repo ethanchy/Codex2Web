@@ -69,6 +69,8 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(bridge, /data-c2w-mobile-right-full-toggle/);
   assert.match(bridge, /data-c2w-mobile-thread-right-content/);
   assert.match(bridge, /data-c2w-mobile-right-new-tab/);
+  assert.match(bridge, /aria-hidden=[^\n]+data-app-shell-active-page/);
+  assert.match(bridge, /markedThreadLayout[^\n]+data-c2w-mobile-thread-layout/);
   assert.doesNotMatch(bridge, /data-c2w-mobile-thread-right-header/);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+position:\s*fixed/is);
   assert.match(css, /data-c2w-mobile-left-panel-open[^}]+\[role=["']separator["']\][^}]+display:\s*none/is);
