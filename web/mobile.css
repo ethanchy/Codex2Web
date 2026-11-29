@@ -285,6 +285,17 @@ body {
     background: var(--color-surface, Canvas) !important;
   }
 
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-content] {
+    inset-inline: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-new-tab] {
+    padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
+  }
+
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-redundant-control] {
     display: none !important;
   }

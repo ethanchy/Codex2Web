@@ -498,6 +498,17 @@
     const threadRightPanel = [...document.querySelectorAll('aside[data-app-shell-focus-area="right-panel"]')].find(element => {
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[data-app-shell-active-page="false"]');
     }) || null;
+    const threadRightRect = threadRightPanel?.getBoundingClientRect();
+    const threadRightContent = threadRightPanel?.querySelector('[data-c2w-mobile-thread-right-content]') || (threadRightPanel && [...threadRightPanel.querySelectorAll('div')].find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+      return style.position === 'absolute' && rect.width > 0 && rect.width < threadRightRect.width - 1 && rect.height >= threadRightRect.height - 2 && Math.abs(rect.left - threadRightRect.left) < 2 && Boolean(element.querySelector('[role="tabpanel"],[id^="app-shell-tab-panel-"]'));
+    })) || null;
+    const threadRightSearch = threadRightPanel && [...threadRightPanel.querySelectorAll('input,[role="textbox"]')].find(element => /(?:url|网址)/i.test(String(element.getAttribute('placeholder') || element.getAttribute('aria-label') || '')));
+    let threadRightNewTab = threadRightPanel?.querySelector('[data-c2w-mobile-right-new-tab]') || null;
+    for (let element = threadRightSearch?.parentElement; !threadRightNewTab && element && element !== threadRightPanel; element = element.parentElement) {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+      if (style.display === 'flex' && style.flexDirection === 'column' && parseFloat(style.paddingTop) > 80 && rect.width > 150) threadRightNewTab = element;
+    }
     const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
@@ -513,8 +524,10 @@
     document.documentElement.toggleAttribute('data-c2w-full-sidebar-hidden', collapsed);
     for (const element of document.querySelectorAll('[data-c2w-mobile-left-panel]')) if (element !== leftPanel) element.removeAttribute('data-c2w-mobile-left-panel');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-panel]')) if (element !== threadRightPanel) element.removeAttribute('data-c2w-mobile-thread-right-panel');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-content]')) if (element !== threadRightContent) element.removeAttribute('data-c2w-mobile-thread-right-content');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-new-tab]')) if (element !== threadRightNewTab) element.removeAttribute('data-c2w-mobile-right-new-tab');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
-    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
     const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
