@@ -545,10 +545,14 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-scroller]')) if (element !== threadRightTabScroller) element.removeAttribute('data-c2w-mobile-right-tab-scroller');
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-strip]')) if (element !== threadRightTabStrip) element.removeAttribute('data-c2w-mobile-right-tab-strip');
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-reserve]')) if (element !== threadRightTabReserve) element.removeAttribute('data-c2w-mobile-right-tab-reserve');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-header]')) if (element !== threadRightTabHeader) element.removeAttribute('data-c2w-mobile-right-tab-header');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
-    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadRightTabScroller?.setAttribute('data-c2w-mobile-right-tab-scroller', ''); threadRightTabStrip?.setAttribute('data-c2w-mobile-right-tab-strip', ''); threadRightTabReserve?.setAttribute('data-c2w-mobile-right-tab-reserve', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadRightTabHeader?.setAttribute('data-c2w-mobile-right-tab-header', ''); threadRightTabScroller?.setAttribute('data-c2w-mobile-right-tab-scroller', ''); threadRightTabStrip?.setAttribute('data-c2w-mobile-right-tab-strip', ''); threadRightTabReserve?.setAttribute('data-c2w-mobile-right-tab-reserve', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
     const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
+    const sidebarToggleRect = toggle?.getBoundingClientRect();
+    if (rightOpen && threadRightTabHeader && sidebarToggleRect?.width > 0) document.documentElement.style.setProperty('--c2w-mobile-right-tab-header-start', `${Math.ceil(sidebarToggleRect.right + 6)}px`);
+    else document.documentElement.style.removeProperty('--c2w-mobile-right-tab-header-start');
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
     document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-redundant-control]')) element.removeAttribute('data-c2w-mobile-right-redundant-control');

@@ -296,6 +296,13 @@ body {
     padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
   }
 
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-header] {
+    inset-inline-start: var(--c2w-mobile-right-tab-header-start, 44px) !important;
+    inset-inline-end: 4px !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-scroller] {
     flex: 1 1 0% !important;
     width: auto !important;
