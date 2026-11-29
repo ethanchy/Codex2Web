@@ -492,11 +492,12 @@
     const workspaceRow = frame?.querySelector('[data-app-shell-workspace-row]');
     const workspace = workspaceRow?.querySelector(':scope > [data-app-shell-workspace]') || frame?.querySelector('[data-app-shell-workspace]');
     const leftPanel = workspace?.querySelector(':scope > .app-shell-left-panel') || frame?.querySelector('.app-shell-left-panel');
-    const threadLayout = [...document.querySelectorAll('[data-app-shell-workspace-layout]')].find(element => {
+    const markedThreadLayout = document.querySelector('[data-c2w-mobile-thread-layout]');
+    const threadLayout = markedThreadLayout && !markedThreadLayout.closest('[data-app-shell-active-page="false"]') ? markedThreadLayout : [...document.querySelectorAll('[data-app-shell-workspace-layout]')].find(element => {
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none';
     }) || null;
     const threadRightPanel = [...document.querySelectorAll('aside[data-app-shell-focus-area="right-panel"]')].find(element => {
-      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[data-app-shell-active-page="false"]');
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]');
     }) || null;
     const threadRightRect = threadRightPanel?.getBoundingClientRect();
     const threadRightContent = threadRightPanel?.querySelector('[data-c2w-mobile-thread-right-content]') || (threadRightPanel && [...threadRightPanel.querySelectorAll('div')].find(element => {
@@ -758,7 +759,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
+      attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
     window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
