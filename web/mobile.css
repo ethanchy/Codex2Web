@@ -296,26 +296,63 @@ body {
     padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-bar] {
+  /* The shell clips the overlay as well as sizing TWO nested desktop panes.
+     Give all three the same available space. The native row itself reserves
+     the trailing controls, including when they live in a separate end slot. */
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-titlebar] > div:has(> [data-app-shell-focus-area="right-panel"] [data-app-shell-tab-strip-controller="right"]) {
+    inset-inline-start: var(--c2w-right-tabs-start, 48px) !important;
+    clip-path: none !important;
+  }
+
+  /* A still-mounted left sidebar can leave a 290px start slot even at 320px.
+     Anchor the real end buttons at the edge the tab row already reserves. */
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-titlebar]:has([data-app-shell-tab-strip-controller="right"]) > [data-app-shell-header-slot="end"] {
+    position: absolute;
+    inset-inline-end: 0;
+    width: max-content !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-titlebar] > div > [data-app-shell-focus-area="right-panel"]:has([data-app-shell-tab-strip-controller="right"]),
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-titlebar] > div > [data-app-shell-focus-area="right-panel"] > .absolute:has([data-app-shell-tab-strip-controller="right"]) {
+    inset-inline: 0 !important;
+    width: auto !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-row]:has([data-app-shell-tab-strip-controller="right"]) {
     padding-inline-start: 0 !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-scroller] {
-    flex: 1 1 0% !important;
-    width: auto !important;
+  /* The split-pane hairline sits outside the tabs and has no drag target. */
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-titlebar] [data-app-shell-focus-area="right-panel"] > .absolute:has([data-app-shell-tab-strip-controller="right"]) > .pointer-events-none.w-px.bg-border.start-0 {
+    visibility: hidden;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-strip] {
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-strip-controller="right"] {
+    flex: 1 1 0% !important;
+    width: auto !important;
+    overflow-x: auto !important;
+    --edge-fade-distance: 4px;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-strip-controller="right"] > [role="presentation"] {
     min-width: 100% !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-strip] > * {
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-controller="right"] {
     box-sizing: border-box !important;
-    flex: 1 0 88px !important;
+    flex: 1 0 82px !important;
     width: auto !important;
   }
 
-  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-reserve] {
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-controller="right"]:has([role="tab"][aria-selected="true"]) {
+    min-inline-size: 7rem;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-controller="right"] [role="tab"] {
+    padding-inline-start: 4px;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-app-shell-tab-strip-controller="right"] + div > [class~="pe-8.5"] {
     padding-inline-end: 0 !important;
   }
 

@@ -29,7 +29,7 @@ connectGitWorker:async requestId=>{const {port1,port2}=new MessageChannel();port
 };
 addEventListener('message',e=>{if(e.data?.type==='connect-app-host'){const p=e.data.port||e.ports[0];p.onmessage=e=>p.postMessage(e.data);p.start();p.postMessage({type:'host-ready'});}if(e.data?.type==='codex_desktop:connect-app-server-manager'){const p=e.ports[0];p.onmessage=e=>p.postMessage(e.data);p.start();p.postMessage({type:'manager-ready',hostId:e.data.hostId,generation:e.data.generation});}});
 </script>`;
-const webHtml = String.raw`<!doctype html><html><head><title>mapped-ui</title></head><body><button id="send">发送</button><pre id="output"></pre><script>
+const webHtml = String.raw`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>mapped-ui</title></head><body><button id="send">发送</button><pre id="output"></pre><script>
 window.probePort=async type=>{const id=crypto.randomUUID();return new Promise(async(resolve,reject)=>{
 const timer=setTimeout(()=>reject(Error('port timeout')),10000);
 const use=p=>{p.onmessage=e=>{if(e.data?.type==='host-ready')return;clearTimeout(timer);resolve({bytes:[...e.data.bytes],integer:String(e.data.integer)});p.close();};p.start();p.postMessage({bytes:new Uint8Array([1,2,255]),integer:777777777777777777n});};
@@ -328,6 +328,54 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   });
   await client.command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await t.test('mobile right tabs clear the clip layer and reveal an off-screen selection', async () => {
+    const fixture = `<section id="tab-layout-probe">
+      <aside data-app-shell-focus-area="right-panel" style="width:320px;height:400px"></aside>
+      <header data-app-shell-titlebar style="position:fixed;inset:0 0 auto;height:46px;z-index:2147483601">
+        <div data-app-shell-header-slot="start"><button style="width:40px">Open</button></div>
+        <div style="position:absolute;inset:0;clip-path:inset(0 78px 0 66px)">
+          <div data-app-shell-focus-area="right-panel" style="position:absolute;inset:0 0 0 auto;width:320px">
+            <div class="absolute" style="position:absolute;inset:0 auto 0 0;width:320px">
+              <div data-app-shell-tab-row style="display:flex;height:100%;padding-inline-start:8px">
+                <div data-app-shell-tab-strip-controller="right" style="display:flex;overflow:clip;min-width:0">
+                  <div role="presentation" style="display:flex;width:max-content">
+                    <div data-app-shell-tab-controller="right"><button role="tab" aria-selected="true">Changes</button></div>
+                  </div>
+                </div>
+                <div><div class="pe-8.5" style="padding-inline-end:34px"></div></div>
+                <i style="flex:0 0 78px"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div data-app-shell-header-slot="end"><button>Hide tabs</button></div>
+      </header></section>`;
+    await client.evaluate(`document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(fixture)})`);
+    const read = () => client.evaluate(`(() => {
+      const header = document.querySelector('#tab-layout-probe header');
+      const rail = header.querySelector('[data-app-shell-tab-strip-controller]');
+      const active = rail.querySelector('[aria-selected=true]');
+      const r = active.getBoundingClientRect(), view = rail.getBoundingClientRect();
+      const label = document.createRange(); label.selectNodeContents(active);
+      const text = label.getBoundingClientRect();
+      return { gap: view.left - header.querySelector('button').getBoundingClientRect().right,
+        hits: [text.left + 1, text.right - 1].every(x => active.contains(document.elementFromPoint(x, (text.top + text.bottom) / 2))),
+        reserved: rail.nextElementSibling.getBoundingClientRect().width, scroll: rail.scrollLeft,
+        within: r.left >= view.left - 1 && r.right <= view.right + 1 };
+    })()`);
+    try {
+      await until(async () => { const s = await read(); return s.hits && s.gap === 4 && s.reserved === 0; });
+      await client.evaluate(`(() => {
+        const tab = document.querySelector('#tab-layout-probe [data-app-shell-tab-controller]');
+        for (let i = 0; i < 4; i++) tab.parentNode.append(tab.cloneNode(true));
+        for (const el of tab.parentNode.querySelectorAll('button')) el.setAttribute('aria-selected','false');
+        tab.parentNode.lastElementChild.firstElementChild.setAttribute('aria-selected','true');
+      })()`);
+      await until(async () => { const s = await read(); return s.hits && s.scroll > 0 && s.within; });
+    } finally {
+      await client.evaluate("document.querySelector('#tab-layout-probe').remove()");
+    }
+  });
   await client.evaluate('window.installMobileSidebarFixture();document.querySelector("#fixture-sidebar-toggle").click()');
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display==="none"&&getComputedStyle(document.querySelector("#fixture-sidebar-toggle")).display!=="none"&&document.querySelector("#fixture-sidebar-main").getBoundingClientRect().width>=389'));
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
@@ -345,7 +393,14 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.evaluate(`(()=>{const frame=document.querySelector('#fixture-sidebar-layout');for(const [index,[id,label]] of [['fixture-mobile-back','返回'],['fixture-mobile-forward','前进'],['fixture-mobile-new-chat','新聊天'],['fixture-mobile-edit','编辑']].entries()){const button=document.createElement('button');button.id=id;button.setAttribute('aria-label',label);button.style.cssText='position:fixed;top:0;left:'+index*40+'px';frame.append(button);}const toggle=document.querySelector('#fixture-right-full-toggle'),header=document.createElement('div'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),label=document.createElement('span');header.id='fixture-right-header';header.setAttribute('data-app-shell-focus-area','right-panel');header.style.cssText='width:300px;height:46px';label.id='fixture-right-full-label';label.textContent='退出全屏视图';toggle.append(svg,label);header.append(toggle);frame.append(header);})()`);
   await until(() => client.evaluate('getComputedStyle(document.querySelector("#fixture-mobile-back")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-forward")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-new-chat")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-edit")).display!=="none"'));
   await client.evaluate(`(()=>{const right=document.querySelector('#fixture-right-panel'),content=document.createElement('div'),tab=document.createElement('div'),empty=document.createElement('div'),input=document.createElement('input');content.id='fixture-right-content';content.style.cssText='position:absolute;top:0;bottom:0;left:0;width:300px';tab.setAttribute('role','tabpanel');empty.id='fixture-right-new-tab';empty.style.cssText='display:flex;flex-direction:column;padding-top:190px;width:100%';input.placeholder='搜索文件或输入 URL';empty.append(input);tab.append(empty);content.append(tab);right.replaceChildren(content);})()`);
-  await client.evaluate('document.querySelector("#fixture-right-panel").hidden=false;document.querySelector("#fixture-right-full-toggle").hidden=false');
+  await client.evaluate(`(() => {
+    const panel = document.querySelector("#fixture-right-panel");
+    // Its absolute content needs a sized containing block, like the native aside.
+    panel.style.position = "relative";
+    panel.style.height = "240px";
+    panel.hidden = false;
+    document.querySelector("#fixture-right-full-toggle").hidden = false;
+  })()`);
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-right-panel-open")&&!window.fixtureRightPromotions&&document.querySelector("#fixture-sidebar-main").getAttribute("data-app-shell-workspace-layout")==="split"&&getComputedStyle(document.querySelector("#fixture-right-panel")).position==="fixed"&&document.querySelector("#fixture-right-panel").getBoundingClientRect().width>=389&&document.querySelector("#fixture-right-panel").getBoundingClientRect().right>=389&&document.querySelector("#fixture-right-content").hasAttribute("data-c2w-mobile-thread-right-content")&&document.querySelector("#fixture-right-content").getBoundingClientRect().width>=389&&document.querySelector("#fixture-right-new-tab").hasAttribute("data-c2w-mobile-right-new-tab")&&parseFloat(getComputedStyle(document.querySelector("#fixture-right-new-tab")).paddingTop)<=60&&!document.querySelector("#fixture-right-header").hasAttribute("data-c2w-mobile-thread-right-header")&&getComputedStyle(document.querySelector("#fixture-right-header")).position!=="fixed"&&getComputedStyle(document.querySelector("#fixture-sidebar-main")).display==="none"&&!document.querySelector(".codex2web-mobile-panel-close")&&getComputedStyle(document.querySelector("#fixture-mobile-back")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-forward")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-new-chat")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-edit")).display==="none"&&document.querySelector("#fixture-right-full-toggle").getBoundingClientRect().width<=32&&getComputedStyle(document.querySelector("#fixture-right-full-label")).display==="none"'));
   await client.evaluate('document.querySelector("#fixture-right-panel").setAttribute("aria-hidden","true");document.querySelector("#fixture-right-full-toggle").hidden=true;document.querySelector("#fixture-right-full-toggle").setAttribute("aria-pressed","false");document.querySelector("#fixture-sidebar-main").setAttribute("data-app-shell-workspace-layout","split")');
   await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-mobile-right-panel-open")&&!window.fixtureRightPromotions&&document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")&&Boolean(document.querySelector(".codex2web-mobile-panel-close"))'));
