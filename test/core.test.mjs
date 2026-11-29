@@ -41,6 +41,16 @@ test('conversation width highlight follows the open panel rather than a saved wi
   assert.doesNotMatch(css, /\.codex2web-width-button\.active/);
   assert.match(css, /\.codex2web-width-button\[aria-pressed=["']true["']\]/);
 });
+test('browser rendering diagnostics are bounded, authenticated and memory-only', () => {
+  const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
+  const server = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'server.mjs'), 'utf8');
+  assert.match(bridge, /X-C2W-CSRF[^\n]+cfg\.csrf/);
+  assert.match(bridge, /markdown-fallback/);
+  assert.match(bridge, /browserErrorBuffer\.length\s*>\s*12/);
+  assert.match(server, /api\/browser-diagnostic[^]+requireClient\(body\.clientId,\s*session\)/);
+  assert.match(server, /browserDiagnostics\.length\s*>\s*12/);
+  assert.doesNotMatch(server, /browserDiagnostics[^\n]+writeFile/);
+});
 test('narrow side panels hide their conversation underlay and occupy the full workspace', () => {
   const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
   const css = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'mobile.css'), 'utf8');

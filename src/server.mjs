@@ -35,6 +35,20 @@ const readJson = async req => {
   return JSON.parse(data.toString('utf8'));
 };
 
+function normalizeBrowserDiagnostic(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid browser diagnostic');
+  const kind = typeof value.kind === 'string' ? value.kind.slice(0, 80) : 'unknown';
+  const messages = Array.isArray(value.messages) ? value.messages.slice(-12).filter(item => typeof item === 'string').map(item => item.slice(0, 4000)) : [];
+  const capabilities = {};
+  if (value.capabilities && typeof value.capabilities === 'object' && !Array.isArray(value.capabilities)) {
+    for (const [key, item] of Object.entries(value.capabilities).slice(0, 40)) {
+      if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(key) || !['string', 'number', 'boolean'].includes(typeof item)) continue;
+      capabilities[key] = typeof item === 'string' ? item.slice(0, 512) : item;
+    }
+  }
+  return { at: new Date().toISOString(), kind, messages, capabilities };
+}
+
 function normalizeProxyOrigin(value) {
   if (typeof value !== 'string' || value.length > 512) throw new Error('外部访问地址无效。');
   let url;
@@ -298,7 +312,7 @@ export async function startGateway(options = {}) {
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
           proxy: proxyStatus(local && session.local),
           addresses, diagnostics: bridge.diagnostics,
-          performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : 'http', pending: client.pending, ...client.metrics })) });
+          performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : 'http', pending: client.pending, ...client.metrics, browserDiagnostics: client.browserDiagnostics })) });
       }
       if (url.pathname === '/api/connect' && req.method === 'POST') { await connect(); return json(res, { state: bridge.state }); }
       if (url.pathname === '/api/app/start' && req.method === 'POST') {
@@ -381,6 +395,13 @@ export async function startGateway(options = {}) {
           ...(value.encoding !== 'identity' ? { 'Content-Encoding': value.encoding } : {}) });
         return res.end(value.data);
       }
+      if (url.pathname === '/api/browser-diagnostic' && req.method === 'POST') {
+        const body = await readJson(req); const client = requireClient(body.clientId, session);
+        const diagnostic = normalizeBrowserDiagnostic(body);
+        client.browserDiagnostics.push(diagnostic);
+        if (client.browserDiagnostics.length > 12) client.browserDiagnostics.splice(0, client.browserDiagnostics.length - 12);
+        return json(res, { ok: true });
+      }
       if (url.pathname === '/api/client-close' && req.method === 'POST') {
         const body = await readJson(req); requireClient(body.clientId, session);
         dispose(body.clientId); return json(res, { ok: true });
@@ -412,7 +433,7 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           let data = await archive.readAsync(entry);
           const id = crypto.randomUUID();
-          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
+          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), browserDiagnostics: [], metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');

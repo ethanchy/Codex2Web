@@ -1,6 +1,48 @@
 (() => {
   const cfg = window.__C2W_CONFIG__;
   if (!cfg) return;
+  const browserErrorBuffer = [];
+  let browserDiagnosticPosts = 0, lastBrowserDiagnostic = '', markdownFailureObserver;
+  const diagnosticString = value => {
+    if (value instanceof Error) return `${value.name}: ${value.message}${value.stack ? `\n${value.stack}` : ''}`.slice(0, 4000);
+    if (typeof value === 'string') return value.slice(0, 4000);
+    try { return (JSON.stringify(value) ?? String(value)).slice(0, 4000); } catch { return Object.prototype.toString.call(value); }
+  };
+  const diagnosticCapabilities = (extra = {}) => {
+    let cssAnchor = false;
+    try { cssAnchor = typeof CSS !== 'undefined' && CSS.supports?.('anchor-name: --c2w-probe') === true; } catch {}
+    return {
+      userAgent: navigator.userAgent || '', platform: navigator.platform || '', language: navigator.language || '',
+      maxTouchPoints: navigator.maxTouchPoints || 0, deviceMemory: navigator.deviceMemory || 0,
+      innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio,
+      screenWidth: screen.width, screenHeight: screen.height, visualWidth: globalThis.visualViewport?.width || 0,
+      visualHeight: globalThis.visualViewport?.height || 0, visualScale: globalThis.visualViewport?.scale || 0,
+      pointerFine: matchMedia('(pointer: fine)').matches, pointerCoarse: matchMedia('(pointer: coarse)').matches,
+      hover: matchMedia('(hover: hover)').matches, narrow: matchMedia('(max-width: 700px)').matches,
+      width900: matchMedia('(min-width: 900px)').matches, orientation: screen.orientation?.type || '',
+      documentZoom: getComputedStyle(document.documentElement).zoom || '', bodyZoom: document.body ? getComputedStyle(document.body).zoom || '' : '',
+      replaceAll: typeof String.prototype.replaceAll === 'function', arrayAt: typeof Array.prototype.at === 'function',
+      flatMap: typeof Array.prototype.flatMap === 'function', structuredClone: typeof globalThis.structuredClone === 'function',
+      compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function', cssAnchor,
+      ...extra,
+    };
+  };
+  function postBrowserDiagnostic(kind, messages = browserErrorBuffer, force = false, extra = {}) {
+    const selected = messages.slice(-8).map(diagnosticString), signature = `${kind}\n${selected.join('\n')}`;
+    if ((!force && browserDiagnosticPosts >= 12) || signature === lastBrowserDiagnostic) return;
+    lastBrowserDiagnostic = signature; browserDiagnosticPosts++;
+    void fetch('/api/browser-diagnostic', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },
+      body: JSON.stringify({ clientId: cfg.clientId, kind, messages: selected, capabilities: diagnosticCapabilities(extra) }) }).catch(() => {});
+  }
+  function rememberBrowserError(kind, values) {
+    const message = values.map(diagnosticString).join(' ').slice(0, 4000);
+    browserErrorBuffer.push(message); if (browserErrorBuffer.length > 12) browserErrorBuffer.shift();
+    postBrowserDiagnostic(kind, [message]);
+  }
+  const nativeConsoleError = console.error;
+  try { console.error = function(...values) { rememberBrowserError('console-error', values); return Reflect.apply(nativeConsoleError, this, values); }; } catch {}
+  addEventListener('error', event => rememberBrowserError('window-error', [event.error || event.message]));
+  addEventListener('unhandledrejection', event => rememberBrowserError('unhandled-rejection', [event.reason]));
   // Newer App bundles use ParentNode.moveBefore(), while otherwise capable
   // Chromium-based browsers can predate that DOM API. Moving with
   // insertBefore is sufficient for the browser-hosted UI fallback.
@@ -686,11 +728,22 @@
     uploadFiles(files).then(() => event.target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))).catch(error => showNotice(error.message, true));
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
+    markdownFailureObserver = new MutationObserver(mutations => {
+      for (const mutation of mutations) for (const node of mutation.addedNodes) {
+        const text = node.nodeType === Node.TEXT_NODE ? node.parentElement?.textContent : node.textContent;
+        if (typeof text === 'string' && /Markdown.{0,40}(?:无法渲染|failed to render|couldn.t render|unable to render)/i.test(text)) {
+          const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+          const rect = element?.getBoundingClientRect?.();
+          postBrowserDiagnostic('markdown-fallback', browserErrorBuffer, true, { failureWidth: rect?.width || 0, failureHeight: rect?.height || 0, failureTop: rect?.top || 0 }); return;
+        }
+      }
+    });
+    markdownFailureObserver.observe(document.body, { childList: true, subtree: true });
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
+    window.addEventListener('pagehide', () => { markdownFailureObserver?.disconnect(); sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {

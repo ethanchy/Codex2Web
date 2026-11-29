@@ -294,6 +294,17 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
+  await t.test('browser markdown diagnostics stay authenticated and in gateway memory', async () => {
+    await client.evaluate(`console.error(new Error('fixture markdown failure'));document.body.insertAdjacentHTML('beforeend','<div id="fixture-markdown-failure">Markdown failed to render</div>')`);
+    const diagnostics = await until(async () => {
+      const current = await (await fetch(`${gateway.address}/api/status`, { headers: { cookie } })).json();
+      const values = current.performance.flatMap(item => item.browserDiagnostics || []);
+      return values.some(item => item.kind === 'console-error') && values.some(item => item.kind === 'markdown-fallback') ? values : null;
+    });
+    assert.ok(diagnostics.some(item => item.messages.some(message => message.includes('fixture markdown failure'))));
+    assert.ok(diagnostics.some(item => typeof item.capabilities.userAgent === 'string' && item.capabilities.userAgent.length > 0));
+    await client.evaluate('document.querySelector("#fixture-markdown-failure").remove()');
+  });
   await t.test('tablet summary and tabs remain separate when the native titlebar anchor cannot resolve', async () => {
     await client.command('Emulation.setDeviceMetricsOverride', { width: 1123, height: 700, deviceScaleFactor: 2, mobile: false });
     await client.evaluate(`document.body.insertAdjacentHTML('beforeend', '<section id="fixture-titlebar" data-app-shell-titlebar style="position:fixed;inset:0 0 auto;height:42px;z-index:10000"><div data-app-shell-main-titlebar class="me-[anchor-size(--titlebar-end-controls_inline)]" style="position:absolute;inset:0;display:flex;justify-content:end"><button id="fixture-summary">Summary</button></div><div data-app-shell-header-slot="end" style="position:absolute;inset-inline-end:0"><button id="fixture-tabs" class="[anchor-name:--titlebar-end-controls]" style="anchor-name:none;width:41px;height:42px">Tabs</button></div></section>')`);
