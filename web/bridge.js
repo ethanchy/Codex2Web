@@ -3,7 +3,7 @@
   if (!cfg) return;
   const browserErrorBuffer = [];
   let browserDiagnosticPosts = 0, lastBrowserDiagnostic = '', markdownFailureObserver;
-  let wasmCompatState = 'uninitialized', wasmCompatSourceBytes = 0, wasmCompatMatches = 0;
+  let wasmCompatState = 'uninitialized', wasmCompatSourceBytes = 0, wasmCompatMatches = 0, wasmCompatInstanceMatches = 0;
   const diagnosticString = value => {
     if (value instanceof Error) return `${value.name}: ${value.message}${value.stack ? `\n${value.stack}` : ''}`.slice(0, 4000);
     if (typeof value === 'string') return value.slice(0, 4000);
@@ -26,7 +26,7 @@
       flatMap: typeof Array.prototype.flatMap === 'function', structuredClone: typeof globalThis.structuredClone === 'function',
       compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function',
       urlParse: typeof URL.parse === 'function', urlCanParse: typeof URL.canParse === 'function', cssAnchor,
-      wasmCompatState, wasmCompatSourceBytes, wasmCompatMatches,
+      wasmCompatState, wasmCompatSourceBytes, wasmCompatMatches, wasmCompatInstanceMatches,
       ...extra,
     };
   };
@@ -76,11 +76,15 @@
     wasmCompatState = 'fetching';
     const response = await fetch('/api/compat/highlighter-wasm');
     if (!response.ok || response.status === 204) { wasmCompatState = `fetch-${response.status}`; return false; }
-    const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module;
+    const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module, NativeInstance = WebAssembly.Instance;
     wasmCompatSourceBytes = source.byteLength;
     try { new NativeModule(source); wasmCompatState = 'native-supported'; return false; } catch {}
     wasmCompatState = 'compiling';
     const compiled = await WebAssembly.compile(source);
+    let isIdStart = () => 0, isIdContinue = () => 0;
+    const preparedInstance = await WebAssembly.instantiate(compiled, { env: {
+      is_id_start: (...args) => isIdStart(...args), is_id_continue: (...args) => isIdContinue(...args),
+    } });
     const sameSource = value => {
       let bytes;
       if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
@@ -92,12 +96,23 @@
     };
     function CompatibleModule(value) {
       if (!new.target) return Reflect.apply(NativeModule, this, [value]);
-      if (sameSource(value)) { wasmCompatMatches++; wasmCompatState = 'reused'; return compiled; }
+      if (sameSource(value)) { wasmCompatMatches++; wasmCompatState = 'reused-module'; return compiled; }
       wasmCompatState = `miss-${value?.byteLength ?? value?.length ?? 'unknown'}`;
       return Reflect.construct(NativeModule, [value], new.target === CompatibleModule ? NativeModule : new.target);
     }
+    function CompatibleInstance(module, imports) {
+      if (!new.target) return Reflect.apply(NativeInstance, this, [module, imports]);
+      if (module === compiled) {
+        isIdStart = typeof imports?.env?.is_id_start === 'function' ? imports.env.is_id_start : () => 0;
+        isIdContinue = typeof imports?.env?.is_id_continue === 'function' ? imports.env.is_id_continue : () => 0;
+        wasmCompatInstanceMatches++; wasmCompatState = 'reused-instance'; return preparedInstance;
+      }
+      return Reflect.construct(NativeInstance, [module, imports], new.target === CompatibleInstance ? NativeInstance : new.target);
+    }
     CompatibleModule.prototype = NativeModule.prototype; Object.setPrototypeOf(CompatibleModule, NativeModule);
+    CompatibleInstance.prototype = NativeInstance.prototype; Object.setPrototypeOf(CompatibleInstance, NativeInstance);
     Object.defineProperty(WebAssembly, 'Module', { configurable: true, writable: true, value: CompatibleModule });
+    Object.defineProperty(WebAssembly, 'Instance', { configurable: true, writable: true, value: CompatibleInstance });
     wasmCompatState = 'installed';
     return true;
   })().catch(error => { wasmCompatState = `error-${error?.name || 'unknown'}`; rememberBrowserError('wasm-compat-error', [error]); return false; })

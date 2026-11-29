@@ -61,6 +61,8 @@ test('legacy WebViews receive URL and asynchronous WASM compatibility', () => {
   assert.match(bridge, /typeof URL\.canParse !== ['"]function['"]/);
   assert.match(bridge, /URL, ['"]canParse['"][^]+catch \{ return false; \}/);
   assert.match(bridge, /WebAssembly\.compile\(source\)/);
+  assert.match(bridge, /WebAssembly\.instantiate\(compiled/);
+  assert.match(bridge, /Object\.defineProperty\(WebAssembly, ['"]Instance['"]/);
   assert.match(bridge, /__C2W_WASM_COMPAT_READY__/);
   assert.match(server, /api\/compat\/highlighter-wasm/);
   assert.match(server, /new WebAssembly\.Module/);
