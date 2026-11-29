@@ -297,10 +297,14 @@ body {
   }
 
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-header] {
-    inset-inline-start: var(--c2w-mobile-right-tab-header-start, 44px) !important;
-    inset-inline-end: 4px !important;
+    inset-inline-start: 0 !important;
+    inset-inline-end: 0 !important;
     width: auto !important;
     max-width: none !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-bar] {
+    padding-inline-start: 0 !important;
   }
 
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-scroller] {
