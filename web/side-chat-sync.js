@@ -43,7 +43,7 @@
 
   globalThis.__codex2webInstallSideChatSync = function installSideChatSync(options = {}) {
     let stopped = false, runtime = null, current = null, unsubscribe = null, applying = false, bindTimer = null;
-    let lastHash = '', lastRecentKey = '', initialBound = false, resumeFinished = false, resumeDeadline = 0;
+    let lastHash = '', lastRecentKey = '', initialBound = false, resumeFinished = false, resumeDeadline = 0, resumeSidebarExpanded = false;
     const pending = new Map();
     const status = { available: false, bound: false, resumed: false, error: '', parent: null, tabs: 0 };
     const report = error => { status.error = String(error?.message || error).slice(0, 500); options.report?.(status.error); };
@@ -122,6 +122,13 @@
       return matches.find(visible) || matches[0] || null;
     }
 
+    function expandMobileSidebarForResume() {
+      if (resumeSidebarExpanded || !matchMedia('(max-width: 700px)').matches) return false;
+      const toggle = [...document.querySelectorAll('button,[role="button"]')].find(element => /^(显示侧边栏|show sidebar)$/i.test(String(element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent || '').trim()));
+      if (!toggle) return false;
+      resumeSidebarExpanded = true; toggle.click(); return true;
+    }
+
     function serializeTab(tab) {
       const content = tab?.props?.content;
       if (content?.kind === 'side-conversation' && typeof content.conversationId === 'string') {
@@ -162,6 +169,7 @@
       if (!resumeDeadline) resumeDeadline = Date.now() + 15000;
       const row = findRecentRow(options.recentConversation.conversationId);
       if (!row) {
+        expandMobileSidebarForResume();
         if (Date.now() < resumeDeadline) setTimeout(scheduleBind, 120);
         else resumeFinished = true;
         return false;
