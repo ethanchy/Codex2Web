@@ -428,7 +428,7 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
-  let mobileSidebarTimer, mobileLeftCloseButton;
+  let mobileSidebarTimer, mobileSidebarSettleTimer, mobileLeftCloseButton;
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -510,7 +510,22 @@
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
       if (style.display === 'flex' && style.flexDirection === 'column' && parseFloat(style.paddingTop) > 80 && rect.width > 150) threadRightNewTab = element;
     }
-    const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
+    const threadRightToggles = [...document.querySelectorAll('[data-app-shell-workspace-layout-toggle="right-panel"]')];
+    const threadRightToggle = threadRightToggles.find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]');
+    }) || threadRightToggles.find(element => !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]')) || null;
+    const threadRightTabHeaders = [...document.querySelectorAll('div[data-app-shell-focus-area="right-panel"]')];
+    const threadRightTabHeader = threadRightPanel && threadRightTabHeaders.find(element => {
+      const tab = element.querySelector('[role="tab"]'), rect = tab?.getBoundingClientRect(); return rect && rect.width > 0 && rect.height > 0 && rect.top < 120;
+    }) || threadRightPanel && threadRightTabHeaders.find(element => element.querySelector('[role="tab"]') && !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]'));
+    const threadRightTab = threadRightTabHeader?.querySelector('[role="tab"]') || null;
+    let threadRightTabScroller = null;
+    for (let element = threadRightTab?.parentElement; element && !threadRightTabScroller; element = element.parentElement) {
+      if (getComputedStyle(element).overflowX === 'auto') threadRightTabScroller = element;
+    }
+    const threadRightTabStrip = threadRightTabScroller && [...threadRightTabScroller.children].find(element => element.contains(threadRightTab)) || null;
+    const threadRightTabActions = threadRightTabScroller?.nextElementSibling || null;
+    const threadRightTabReserve = threadRightTabActions?.querySelector('[data-c2w-mobile-right-tab-reserve]') || threadRightTabActions && [...threadRightTabActions.querySelectorAll('div')].find(element => parseFloat(getComputedStyle(element).paddingInlineEnd) > 20 && [...element.querySelectorAll('button,[role="button"]')].some(button => /^(?:新标签页|new tab)$/i.test(sidebarLabel(button)))) || null;
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
@@ -527,8 +542,11 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-panel]')) if (element !== threadRightPanel) element.removeAttribute('data-c2w-mobile-thread-right-panel');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-right-content]')) if (element !== threadRightContent) element.removeAttribute('data-c2w-mobile-thread-right-content');
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-new-tab]')) if (element !== threadRightNewTab) element.removeAttribute('data-c2w-mobile-right-new-tab');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-scroller]')) if (element !== threadRightTabScroller) element.removeAttribute('data-c2w-mobile-right-tab-scroller');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-strip]')) if (element !== threadRightTabStrip) element.removeAttribute('data-c2w-mobile-right-tab-strip');
+    for (const element of document.querySelectorAll('[data-c2w-mobile-right-tab-reserve]')) if (element !== threadRightTabReserve) element.removeAttribute('data-c2w-mobile-right-tab-reserve');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
-    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
+    leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadRightTabScroller?.setAttribute('data-c2w-mobile-right-tab-scroller', ''); threadRightTabStrip?.setAttribute('data-c2w-mobile-right-tab-strip', ''); threadRightTabReserve?.setAttribute('data-c2w-mobile-right-tab-reserve', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
     const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
@@ -550,6 +568,11 @@
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
+    clearTimeout(mobileSidebarSettleTimer);
+    mobileSidebarSettleTimer = setTimeout(() => {
+      mobileSidebarSettleTimer = null;
+      if (!mobileSidebarTimer) syncMobileSidebar();
+    }, 120);
   }
   document.addEventListener('click', event => {
     const toggle = findSidebarToggle();

@@ -69,6 +69,10 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(bridge, /data-c2w-mobile-right-full-toggle/);
   assert.match(bridge, /data-c2w-mobile-thread-right-content/);
   assert.match(bridge, /data-c2w-mobile-right-new-tab/);
+  assert.match(bridge, /data-c2w-mobile-right-tab-scroller/);
+  assert.match(bridge, /data-c2w-mobile-right-tab-strip/);
+  assert.match(bridge, /data-c2w-mobile-right-tab-reserve/);
+  assert.match(bridge, /mobileSidebarSettleTimer[^\n]+setTimeout/);
   assert.match(bridge, /aria-hidden=[^\n]+data-app-shell-active-page/);
   assert.match(bridge, /markedThreadLayout[^\n]+data-c2w-mobile-thread-layout/);
   assert.doesNotMatch(bridge, /data-c2w-mobile-thread-right-header/);
@@ -80,6 +84,9 @@ test('narrow side panels hide their conversation underlay and occupy the full wo
   assert.match(css, /data-c2w-mobile-right-full-toggle[^}]+width:\s*32px/is);
   assert.match(css, /data-c2w-mobile-thread-right-content[^}]+width:\s*100%/is);
   assert.match(css, /data-c2w-mobile-right-new-tab[^}]+padding-block-start/is);
+  assert.match(css, /data-c2w-mobile-right-tab-scroller[^}]+flex:\s*1 1 0%/is);
+  assert.match(css, /data-c2w-mobile-right-tab-strip[^}]+min-width:\s*100%/is);
+  assert.match(css, /data-c2w-mobile-right-tab-reserve[^}]+padding-inline-end:\s*0/is);
   assert.doesNotMatch(css, /data-c2w-mobile-thread-right-header/);
 });
 test('wire format preserves typed arrays, large integers and undefined values', () => {

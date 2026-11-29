@@ -296,6 +296,25 @@ body {
     padding-block-start: calc(var(--app-shell-header-height, var(--height-toolbar, 46px)) + 12px) !important;
   }
 
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-scroller] {
+    flex: 1 1 0% !important;
+    width: auto !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-strip] {
+    min-width: 100% !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-strip] > * {
+    box-sizing: border-box !important;
+    flex: 1 0 88px !important;
+    width: auto !important;
+  }
+
+  html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-right-tab-reserve] {
+    padding-inline-end: 0 !important;
+  }
+
   html [data-c2w-mobile-right-redundant-control] {
     display: none !important;
   }
