@@ -14,6 +14,7 @@ import { encode } from './wire.mjs';
 import { networkAccess } from './network.mjs';
 import { ResourceCache, contentEncoding, pack, sendResource } from './assets.mjs';
 import { upgradeSocket } from './websocket.mjs';
+import { DeliveryHistory } from './delivery-history.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
@@ -62,6 +63,9 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
+  const history = new DeliveryHistory();
+  const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
+  if (!Number.isSafeInteger(clientResumeMs) || clientResumeMs < 10) throw new Error('Invalid client resume window');
   const sideChatStates = new Map();
   let recentConversation = null, recentConversationWrite = Promise.resolve();
   try { recentConversation = normalizeRecentConversation(JSON.parse(fs.readFileSync(recentConversationFile, 'utf8'))); }
@@ -112,11 +116,33 @@ export async function startGateway(options = {}) {
     }
     compatibilityWasm = { fingerprint: app.fingerprint, data }; return data;
   }
-  function push(client, message) {
+  function deliver(client, message) {
     if (client.socket) { client.socket.send(message); return; }
     if (!client.response || client.response.destroyed) return;
     if (client.response.writableLength + (client.stream?.writableLength || 0) > 8 * 1024 * 1024) { client.response.destroy(); return; }
     (client.stream || client.response).write(`data: ${JSON.stringify(message)}\n\n`);
+  }
+  function push(client, message) {
+    if (!client.everConnected || !clients.has(client.id)) return;
+    deliver(client, history.append(client.history, message));
+  }
+  function attach(client, url) {
+    const resumed = client.everConnected;
+    client.everConnected = true;
+    const after = url.searchParams.get('after');
+    const cursor = after === null ? 0 : /^\d+$/.test(after) ? Number(after) : NaN;
+    // Run synchronously so live messages cannot overtake catch-up. The
+    // connected frame is a barrier after all missed replies and port events.
+    const complete = (!resumed || after !== null) && history.replay(client.history, cursor, message => deliver(client, message));
+    client.metrics.lastRecovery = resumed ? (complete ? 'replayed' : 'history-gap') : 'initial';
+    if (!resumed) {
+      const cause = url.searchParams.get('load');
+      if (['browser-discard', 'navigate', 'reload', 'back_forward', 'history-gap', 'app-reset', 'client-expired', 'unaccepted-request', 'dispatch-failed', 'queue-timeout', 'http-uncertain'].includes(cause)) client.metrics.loadCause = cause;
+    } else if (complete) client.metrics.replayed = client.history.latest - cursor;
+    deliver(client, { type: 'connected', resumed, reload: !complete,
+      through: client.history.latest, accepted: client.lastRequestId || 0,
+      ...(client.socket ? { resumeKey: client.resumeKey } : {}) });
+    if (!resumed) pushSideChatStates(client);
   }
   function rememberSideChatState(state) {
     const key = sideChatStateKey(state);
@@ -143,6 +169,7 @@ export async function startGateway(options = {}) {
   }
   function dispose(id) {
     const client = clients.get(id); if (!client) return;
+    history.clear(client.history);
     clearTimeout(client.timer); const response = client.response; client.response = null; response?.end();
     client.stream?.destroy();
     clients.delete(id); client.socket?.close(); bridge.closeClient(id);
@@ -342,7 +369,7 @@ export async function startGateway(options = {}) {
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
           proxy: proxyStatus(local && session.local),
           addresses, diagnostics: bridge.diagnostics,
-          performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : 'http', pending: client.pending, ...client.metrics })) });
+          performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : client.response ? 'http' : 'detached', pending: client.pending, ...client.metrics })) });
       }
       if (url.pathname === '/api/connect' && req.method === 'POST') { await connect(); return json(res, { state: bridge.state }); }
       if (url.pathname === '/api/app/start' && req.method === 'POST') {
@@ -392,14 +419,20 @@ export async function startGateway(options = {}) {
         if (!local || !session.local) return json(res, { error: '请在主电脑关闭网关' }, 403);
         json(res, { ok: true }); setImmediate(() => void stop()); return;
       }
+      if (url.pathname === '/api/client-state' && req.method === 'GET') {
+        const client = clients.get(url.searchParams.get('clientId'));
+        if (!client || client.sessionId !== session.id || client.external !== external) return json(res, { expired: true }, 410);
+        return json(res, { ready: bridge.state === 'ready' });
+      }
       if (url.pathname === '/api/events') {
         const client = requireClient(url.searchParams.get('clientId'), session);
+        if (client.external !== external) return json(res, { error: 'Invalid client transport' }, 403);
         if (client.socket) return json(res, { error: '网页已使用实时连接。' }, 409);
         clearTimeout(client.timer);
         client.stream?.destroy(); client.stream = null;
         client.response?.end();
         client.response = res;
-        client.connections = (client.connections || 0) + 1;
+        client.connections = 1;
         const compressed = contentEncoding(req.headers['accept-encoding'], true, ['gzip']) === 'gzip';
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
           Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}) });
@@ -409,9 +442,8 @@ export async function startGateway(options = {}) {
           stream.on('error', () => res.destroy()); stream.pipe(res);
           res.once('close', () => stream.destroy());
         }
-        push(client, { type: client.connections > 1 ? 'reset' : 'connected' });
-        pushSideChatStates(client);
-        req.on('close', () => { if (client.response === res) { client.response = null; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), 10000); } });
+        attach(client, url);
+        req.on('close', () => { if (client.response === res) { client.response = null; client.connections = 0; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), clientResumeMs); } });
         return;
       }
       if (url.pathname === '/api/native' && req.method === 'POST') {
@@ -461,7 +493,7 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           let data = await archive.readAsync(entry);
           const id = crypto.randomUUID();
-          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
+          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), everConnected: false, history: history.create(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
@@ -489,30 +521,36 @@ export async function startGateway(options = {}) {
       const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
       if (url.pathname !== '/api/socket' || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
       const client = requireClient(url.searchParams.get('clientId'), session);
-      if (client.external !== external || client.connections) throw new Error('Client already connected');
+      // A device can return on a new network while the old TCP connection is
+      // still open here. Only its authenticated page can replace that socket.
+      const previous = client.socket;
+      const replacesOwnSocket = previous && client.resumeKey && protocols.includes('c2w-resume.' + client.resumeKey);
+      if (client.external !== external || (client.connections && !replacesOwnSocket)) throw new Error('Client already connected');
       const peer = upgradeSocket(req, socket, head, protocol, url.searchParams.get('compression') === 'gzip');
       if (!peer) return;
+      client.resumeKey ||= crypto.randomBytes(24).toString('hex');
       clearTimeout(client.timer); client.connections = 1; client.socket = peer;
+      previous?.close();
       peer.on('message', text => {
+        if (client.socket !== peer) return;
         let body;
         try {
           body = JSON.parse(text);
+          if (auth.getSession(req) !== session) throw new Error('Session expired');
+          if (body?.type === 'probe') { peer.send({ type: 'probe-ok' }); return; }
           if (!body || !Number.isSafeInteger(body.id) || body.id < 1 || body.id <= (client.lastRequestId || 0)) throw new Error('Invalid request');
           client.lastRequestId = body.id;
-          if (auth.getSession(req) !== session) throw new Error('Session expired');
         } catch { peer.close(1008); return; }
-        void native(body, client, Buffer.byteLength(text)).then(result => peer.send({ type: 'result', id: body.id, result }),
-          error => peer.send({ type: 'result', id: body.id, error: error.message }));
+        void native(body, client, Buffer.byteLength(text)).then(
+          result => push(client, { type: 'result', id: body.id, result }),
+          error => push(client, { type: 'result', id: body.id, error: error.message }));
       });
       peer.on('close', () => {
-        if (!clients.has(client.id)) return;
-        if (!client.lastRequestId) {
-          client.socket = null; client.connections = 0;
-          client.timer = setTimeout(() => dispose(client.id), 60000);
-        } else dispose(client.id);
+        if (!clients.has(client.id) || client.socket !== peer) return;
+        client.socket = null; client.connections = 0;
+        client.timer = setTimeout(() => dispose(client.id), clientResumeMs);
       });
-      peer.send({ type: 'connected' });
-      pushSideChatStates(client);
+      attach(client, url);
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
   }
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, false));

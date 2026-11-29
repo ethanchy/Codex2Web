@@ -98,6 +98,8 @@
     'Codex App 正在启动，请稍候，无需重复点击。': 'Codex App is starting. Please wait; no need to click again.', '正在启动 Codex App…': 'Starting Codex App…',
     '访问密码需为 10–256 个字符。': 'The access password must contain 10–256 characters.', '尝试次数过多，请一分钟后重试。': 'Too many attempts. Please try again in one minute.',
   };
+  messages['页面载入原因'] = 'Page load reason';
+  messages['本次补收消息'] = 'Messages recovered';
   const fragments = Object.entries(messages).sort((a, b) => b[0].length - a[0].length);
   const patterns = [
     [/^只读使用 webview\/ 的 (\d+) 个界面文件；原安装包 (.+)，不另存运行时副本。$/, (_, count, bytes) => `Read-only access to ${count} interface files in webview/; original package ${bytes}. No runtime copy.`],

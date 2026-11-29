@@ -131,7 +131,12 @@ function render(data) {
   $('#proxy-target-value').textContent = `127.0.0.1:${$('#proxy-port').value || 4240}`;
   if (requestedProxy !== undefined && !proxy.changing && proxy.enabled === requestedProxy) { feedback('#proxy-feedback', ''); requestedProxy = undefined; }
   if (proxy.error) feedback('#proxy-feedback', proxy.error);
-  const performanceInfo = (data.performance || []).map(item => `网页传输 ${item.transport} · 待处理 ${item.pending}\n最近网页等待 ${Math.round(item.lastBrowserQueueMs)} ms · 网关排队 ${Math.round(item.lastQueueMs)} ms · App 转交 ${Math.round(item.lastBridgeMs)} ms`).join('\n');
+  const performanceInfo = (data.performance || []).map(item => [
+    `网页传输 ${item.transport} · 待处理 ${item.pending}`,
+    `最近网页等待 ${Math.round(item.lastBrowserQueueMs)} ms · 网关排队 ${Math.round(item.lastQueueMs)} ms · App 转交 ${Math.round(item.lastBridgeMs)} ms`,
+    item.loadCause && `页面载入原因 ${item.loadCause}`,
+    item.lastRecovery === 'replayed' && `本次补收消息 ${item.replayed}`
+  ].filter(Boolean).join('\n')).join('\n');
   const terminal = $('#diagnostics');
   const scrollTop = terminal.scrollTop || 0;
   const t = (text, partial = true) => globalThis.__C2W_I18N__?.t(text, partial) ?? text;

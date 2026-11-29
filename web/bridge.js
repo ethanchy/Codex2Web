@@ -105,25 +105,133 @@
   const getterValues = snapshot.getterValues || {};
   Object.assign(shared, snapshot.shared || {});
   if (!crypto.randomUUID) crypto.randomUUID = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
-  let readyResolve;
-  const ready = new Promise(resolve => { readyResolve = resolve; });
+  const connectionWaiters = new Set();
   const pending = new Map();
-  const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0 };
+  const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0, reconnects: 0 };
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
-  let socket, events, socketTimer, incoming = Promise.resolve(), requestId = 0, sideChatSync;
+  let socket, events, socketTimer, reconnectTimer, reconnectAttempt = 0, incoming = Promise.resolve(), requestId = 0, sideChatSync;
   const queuedSideChatStates = [];
   let outgoingBytes = 0;
   const socketQueue = [];
   const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
   let sending = false, drainTimer, socketFailure;
-  let socketEstablished = false, pageClosed = false;
+  let socketEstablished = false, pageClosed = false, pageSuspended = false;
+  const reconnectWindow = 10 * 60 * 1000;
+  const transportError = message => Object.assign(new Error(message), { c2wTransportDisconnected: true });
+  let lastDelivery = 0, resumeKey = '', rebuildReason = '', probeTimer, probingSocket;
+  const diagnosisKey = 'codex2web.recoveryReason';
+  let loadCause = document.wasDiscarded ? 'browser-discard' : performance.getEntriesByType('navigation')[0]?.type || 'navigate';
+  try {
+    loadCause = sessionStorage.getItem(diagnosisKey) || loadCause;
+    sessionStorage.removeItem(diagnosisKey);
+  } catch {}
+  metrics.loadCause = loadCause;
+
+  let checkingReload = false, reloadTimer;
+  async function reloadWhenVisible() {
+    clearTimeout(reloadTimer);
+    if (!rebuildReason || document.hidden || pageSuspended || pageClosed || checkingReload || navigator.onLine === false) return;
+    checkingReload = true;
+    let ready = false;
+    try {
+      const response = await fetch('/api/health', {cache: 'no-store', signal: AbortSignal.timeout(4500)});
+      ready = response.ok && (await response.json()).state === 'ready';
+    } catch { /* Keep the document until the gateway can serve its replacement. */ }
+    finally { checkingReload = false; }
+    if (pageSuspended || document.hidden) return;
+    if (!ready) { reloadTimer = setTimeout(reloadWhenVisible, 2500); return; }
+    pageClosed = true;
+    try { sessionStorage.setItem(diagnosisKey, rebuildReason); } catch {}
+    location.reload();
+  }
+  function requireRebuild(reason) {
+    rebuildReason ||= reason;
+    connected = false;
+    const error = transportError('正在恢复工作区，请在当前聊天中核对未确认操作。');
+    for (const item of [...pending.values(), ...socketQueue.splice(0), ...connectionWaiters]) {
+      clearTimeout(item.timer); item.reject(error);
+    }
+    pending.clear(); connectionWaiters.clear(); queueMetrics();
+    showNotice(error.message);
+    reloadWhenVisible();
+  }
 
   function queueMetrics() {
     metrics.pending = pending.size; metrics.queued = socketQueue.length;
     metrics.peakPending = Math.max(metrics.peakPending, pending.size);
   }
+  function hideNotice() {
+    const banner = document.getElementById('codex2web-status'); if (banner) banner.hidden = true;
+  }
+  function markConnected(message) {
+    const resumed = message.resumed;
+    if (message.resumeKey) resumeKey = message.resumeKey;
+    if (message.reload || message.through !== lastDelivery) return requireRebuild('history-gap');
+    // All replies through the handshake cursor have already been dispatched.
+    // Accepted requests still running on the gateway keep their original
+    // promise. Never transmit a previously sent request for a second time.
+    if (resumed && [...pending.keys()].some(id => id > message.accepted)) return requireRebuild('unaccepted-request');
+    if (resumed) metrics.reconnects++;
+    connected = true; firstConnection = false; socketFailure = '';
+    reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
+    for (const item of pending.values()) armResultTimeout(item);
+    for (const item of socketQueue) armQueueTimeout(item);
+    for (const waiter of connectionWaiters) { clearTimeout(waiter.timer); waiter.resolve(); }
+    connectionWaiters.clear(); hideNotice(); scheduleSocket();
+  }
+  function waitUntilConnected(timeout = firstConnection ? 10000 : reconnectWindow) {
+    if (connected) return Promise.resolve();
+    if (pageClosed || rebuildReason || connectionWaiters.size >= maxQueue) return Promise.reject(transportError('网页连接暂时不可用'));
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, timer: null };
+      waiter.timer = setTimeout(() => { connectionWaiters.delete(waiter); reject(new Error('网页连接尚未就绪')); }, timeout);
+      connectionWaiters.add(waiter);
+    });
+  }
+  function scheduleReconnect(immediate = false) {
+    if (pageClosed || rebuildReason || pageSuspended || events || connected || socket && [0, 1].includes(socket.readyState)) return;
+    clearTimeout(reconnectTimer);
+    const delays = [0, 500, 1000, 2000, 5000, 10000, 30000];
+    const delay = immediate ? 0 : delays[Math.min(reconnectAttempt++, delays.length - 1)];
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      // A frozen page can learn of a disconnect long after the server's TTL
+      // expired. Ask the gateway instead of starting a second ten-minute wait.
+      try {
+        const state = await fetch('/api/client-state?clientId=' + encodeURIComponent(cfg.clientId), {cache: 'no-store', signal: AbortSignal.timeout(4500)});
+        if ([401, 410].includes(state.status)) return requireRebuild('client-expired');
+        if (!state.ok || !(await state.json()).ready) { scheduleReconnect(); return; }
+      } catch { scheduleReconnect(); return; }
+      if (pageClosed || rebuildReason || pageSuspended || connected || events || socket) return;
+      if (metrics.transport === 'http') useHttp(); else useSocket(true);
+    }, delay);
+  }
+  function armResultTimeout(item) {
+    clearTimeout(item.timer);
+    item.timer = setTimeout(() => {
+      // Recover the reply through the journal even if the previous TCP socket
+      // looked open while the device was asleep.
+      if (pending.has(item.id) && socket) replaceUnresponsiveSocket(socket);
+    }, 30000);
+  }
+  function armQueueTimeout(item) {
+    clearTimeout(item.timer);
+    const deadline = Date.now() + 60000;
+    item.timer = setTimeout(() => {
+      if (!socketQueue.includes(item)) return;
+      // Suspended JS may run an overdue timer before processing 'pageshow'.
+      if (document.hidden || pageSuspended || Date.now() > deadline + 5000) armQueueTimeout(item);
+      else requireRebuild('queue-timeout');
+    }, 60000);
+  }
+  function replaceUnresponsiveSocket(current) {
+    if (socket !== current) return;
+    socket = null; socketEstablished = false;
+    current.close();
+    failSocket('实时连接未响应。');
+  }
   function scheduleSocket() {
-    if (sending || drainTimer || pageClosed || !connected || !socketQueue.length || pending.size >= maxPending) return;
+    if (sending || drainTimer || pageClosed || !connected || socket?.readyState !== NativeSocket?.OPEN || !socketQueue.length || pending.size >= maxPending) return;
     if (socket.bufferedAmount > 4 * 1024 * 1024) {
       drainTimer = setTimeout(() => { drainTimer = null; scheduleSocket(); }, 8);
     } else void drainSocket();
@@ -132,8 +240,7 @@
     sending = true;
     try {
       while (socketQueue.length && connected && !pageClosed && pending.size < maxPending && socket.bufferedAmount <= 4 * 1024 * 1024) {
-        const item = socketQueue.shift();
-        pending.set(item.id, item); queueMetrics();
+        const transport = socket, item = socketQueue[0];
         try {
           if (socket.readyState !== NativeSocket.OPEN) throw new Error('实时连接已断开，请重新连接。');
           metrics.lastQueueMs = performance.now() - item.queued;
@@ -143,27 +250,30 @@
             const zipped = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
             if (zipped.byteLength < item.bytes) payload = zipped;
           }
-          if (pageClosed || !connected || !pending.has(item.id) || socket.readyState !== NativeSocket.OPEN) throw new Error('连接已断开，操作结果未确认');
+          if (pageClosed || !connected || transport !== socket || transport.readyState !== NativeSocket.OPEN) return;
+          socketQueue.shift(); outgoingBytes -= item.bytes;
           clearTimeout(item.timer);
           item.started = performance.now();
-          item.timer = setTimeout(() => { failSocket('操作结果未确认，未自动重发。请检查主电脑的当前聊天。'); socket.close(); }, 30000);
+          pending.set(item.id, item); queueMetrics(); armResultTimeout(item);
           item.body = null;
           socket.send(payload);
-        } catch (error) { failSocket(error.message); socket.close(); }
-        finally { outgoingBytes = Math.max(0, outgoingBytes - item.bytes); }
+        } catch (error) {
+          if (transport.readyState === NativeSocket.OPEN && !pending.has(item.id)) requireRebuild('dispatch-failed');
+          transport.close(); break;
+        }
       }
     } finally { sending = false; scheduleSocket(); }
   }
   function enqueueSocket(body, queued) {
-    if (socketFailure || socket.readyState !== NativeSocket.OPEN) return Promise.reject(new Error(socketFailure || '实时连接已断开，请重新连接。'));
+    if (socketFailure || socket?.readyState !== NativeSocket.OPEN) return Promise.reject(transportError(socketFailure || '实时连接已断开，请重新连接。'));
     const bytes = new Blob([JSON.stringify(body)]).size;
     if (socketQueue.length >= maxQueue || outgoingBytes + bytes > maxBytes) {
       failSocket('发送数据积压，请检查网络后重新连接。'); socket.close();
       return Promise.reject(new Error(socketFailure));
     }
     return new Promise((resolve, reject) => {
-      const item = { id: ++requestId, body, bytes, queued, resolve, reject,
-        timer: setTimeout(() => { failSocket('发送等待超时，请检查网络后重新连接。未确认的操作不会自动重发。'); socket.close(); }, 60000) };
+      const item = { id: ++requestId, body, bytes, queued, resolve, reject };
+      armQueueTimeout(item);
       socketQueue.push(item); outgoingBytes += bytes; queueMetrics(); scheduleSocket();
     });
   }
@@ -181,7 +291,7 @@
   async function request(body, waitForConnection = true) {
     const queued = performance.now();
     if (pageClosed) throw new Error('网页已关闭，操作未发送');
-    if (waitForConnection && !connected) await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error('网页连接尚未就绪')), 10000))]);
+    if (waitForConnection && !connected) await waitUntilConnected();
     if (waitForConnection && !connected) throw new Error('连接已断开，未发送操作');
     metrics.lastQueueMs = performance.now() - queued; metrics.requests++;
     if (metrics.transport === 'websocket') {
@@ -195,8 +305,15 @@
       if (zipped.byteLength < new Blob([payload]).size) { payload = zipped; headers['Content-Encoding'] = 'gzip'; }
     }
     if (pageClosed || waitForConnection && !connected) throw new Error('连接已断开，未发送操作');
-    const response = await fetch('/api/native', { method: 'POST', signal: AbortSignal.timeout(30000), headers, body: payload });
-    const result = await response.json();
+    let response, result;
+    try {
+      response = await fetch('/api/native', { method: 'POST', signal: AbortSignal.timeout(30000), headers, body: payload });
+      result = await response.json();
+    } catch (error) {
+      // HTTP replies have no WebSocket request number and cannot be recovered.
+      requireRebuild('http-uncertain');
+      throw error;
+    }
     metrics.lastRttMs = performance.now() - started;
     if (!response.ok) { showNotice(result.error || '操作结果未确认，请检查当前聊天。', true); throw new Error(result.error); }
     return decoder(result.result);
@@ -216,13 +333,18 @@
   function relay(port, id, nativeReady = Promise.resolve()) {
     const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
-    const failed = error => { if (!ports.has(id)) return; clearTimeout(entry.timer); entry.batch = []; entry.bytes = 0; showNotice(error.message, true); port.close(); ports.delete(id); };
+    const failed = error => {
+      if (!ports.has(id)) return;
+      clearTimeout(entry.timer); entry.batch = []; entry.bytes = 0;
+      if (error?.c2wTransportDisconnected) return;
+      showNotice(error.message, true); port.close(); ports.delete(id);
+    };
     async function flush() {
       entry.timer = null;
       if (entry.flushing || !entry.batch.length || pageClosed) return;
       entry.flushing = true;
       try {
-        if (!connected) await ready;
+        if (!connected) await waitUntilConnected();
         if (metrics.transport !== 'websocket') await nativeReady;
         while (entry.batch.length && !pageClosed && ports.has(id)) {
           const values = [];
@@ -242,7 +364,7 @@
       // request is enqueued before these sends; the gateway orders native ports.
       entry.queue = entry.queue.then(async () => {
         if (pageClosed || !ports.has(id)) return;
-        if (!connected) await Promise.race([ready, nativeReady]);
+        if (!connected) await waitUntilConnected();
         if (pageClosed || !ports.has(id)) return;
         const bytes = new Blob([JSON.stringify(data)]).size;
         entry.bytes += bytes;
@@ -254,6 +376,15 @@
     port.start();
   }
   function receive(message) {
+    if (pageClosed || rebuildReason) return;
+    if (message.type === 'connected') { markConnected(message); return; }
+    if (message.type === 'probe-ok') { clearTimeout(probeTimer); probingSocket = null; return; }
+    if (message.seq <= lastDelivery) return;
+    if (message.seq !== lastDelivery + 1) { requireRebuild('history-gap'); return; }
+    dispatchDelivery(message);
+    lastDelivery = message.seq;
+  }
+  function dispatchDelivery(message) {
     if (message.type === 'result') {
       const item = pending.get(message.id); if (!item) return;
       pending.delete(message.id); clearTimeout(item.timer); metrics.lastRttMs = performance.now() - item.started; queueMetrics();
@@ -262,8 +393,7 @@
       else item.resolve(decoder(message.result));
       return;
     }
-    if (message.type === 'connected') { connected = true; firstConnection = false; readyResolve(); return; }
-    if (message.type === 'reset') { connected = false; showNotice('连接已更新。重新连接后读取 App 的当前状态，未确认的操作不会自动重发。', true); return; }
+    if (message.type === 'reset') { requireRebuild('app-reset'); return; }
     if (message.type === 'side-chat-state') {
       if (sideChatSync) void sideChatSync.apply(message.state);
       else queuedSideChatStates.push(message.state);
@@ -286,59 +416,85 @@
   }
   function failSocket(message) {
     connected = false;
+    clearTimeout(probeTimer); probingSocket = null;
     clearTimeout(drainTimer); drainTimer = null;
-    for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error(message)); }
-    pending.clear();
-    for (const item of socketQueue.splice(0)) { clearTimeout(item.timer); outgoingBytes = Math.max(0, outgoingBytes - item.bytes); item.reject(new Error(message)); }
+    for (const item of pending.values()) clearTimeout(item.timer);
+    for (const item of socketQueue) clearTimeout(item.timer);
     queueMetrics();
-    if (!socketFailure && !pageClosed) showNotice(message, true);
-    socketFailure ||= message;
+    socketFailure = message;
+    if (!pageClosed && !rebuildReason) showNotice(`${message} 正在自动重新连接。`, true);
+    scheduleReconnect();
   }
   function useHttp() {
     if (events || pageClosed || socketEstablished) return;
     metrics.transport = 'http'; clearTimeout(socketTimer);
-    events = new EventSource(`/api/events?clientId=${encodeURIComponent(cfg.clientId)}`);
-    events.onmessage = event => { try { receive(JSON.parse(event.data)); } catch (error) { showNotice(error.message, true); } };
-    events.onerror = () => { connected = false; if (!firstConnection) showNotice('网络连接已断开，Codex App 中的任务继续由 App 管理。', true); };
+    const source = new EventSource(`/api/events?clientId=${encodeURIComponent(cfg.clientId)}&after=${lastDelivery}&load=${encodeURIComponent(loadCause)}`);
+    events = source;
+    source.onmessage = event => { if (events === source) { try { receive(JSON.parse(event.data)); } catch { requireRebuild('dispatch-failed'); } } };
+    events.onerror = () => {
+      if (events !== source) return;
+      source.close(); events = null; failSocket('网络连接已断开。');
+    };
   }
-  function useSocket() {
+  function useSocket(reconnecting = false) {
+    if (pageClosed || pageSuspended || connected) return;
     if (typeof NativeSocket !== 'function') { useHttp(); return; }
     const url = new URL('/api/socket', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('clientId', cfg.clientId);
+    url.searchParams.set('after', String(lastDelivery));
+    url.searchParams.set('load', loadCause);
     if (typeof DecompressionStream === 'function') url.searchParams.set('compression', 'gzip');
-    try { socket = new NativeSocket(url, `c2w-v1.${cfg.csrf}`); }
-    catch { useHttp(); return; }
-    socket.binaryType = 'arraybuffer';
-    socketTimer = setTimeout(() => { if (!socketEstablished) { socket.close(); useHttp(); } }, 4000);
-    socket.onmessage = event => {
+    let current;
+    const protocols = [`c2w-v1.${cfg.csrf}`];
+    if (reconnecting && resumeKey) protocols.push('c2w-resume.' + resumeKey);
+    try { current = new NativeSocket(url, protocols); }
+    catch { if (reconnecting) scheduleReconnect(); else useHttp(); return; }
+    let established = false;
+    socket = current; socketEstablished = false; current.binaryType = 'arraybuffer';
+    socketTimer = setTimeout(() => {
+      if (socket === current && !established) { current.close(); if (!reconnecting) useHttp(); }
+    }, 4000);
+    current.onmessage = event => {
+      if (socket !== current) return;
       incoming = incoming.then(async () => {
-        if (pageClosed || events) return;
+        if (pageClosed || events || socket !== current) return;
         const text = typeof event.data === 'string' ? event.data :
           await new Response(new Blob([event.data]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
         const data = JSON.parse(text);
+        if (socket !== current) return;
         for (const message of Array.isArray(data) ? data : [data]) {
-          if (message.type === 'connected') { clearTimeout(socketTimer); socketEstablished = true; metrics.transport = 'websocket'; }
+          if (message.type === 'connected') { clearTimeout(socketTimer); established = true; socketEstablished = true; metrics.transport = 'websocket'; }
           receive(message);
         }
-      }).catch(error => { failSocket(error.message); socket.close(); });
+      }).catch(() => { if (socket === current) requireRebuild('dispatch-failed'); });
     };
-    socket.onerror = () => { if (!socketEstablished) useHttp(); };
-    socket.onclose = () => {
+    current.onerror = () => { if (socket === current && !established && !reconnecting) useHttp(); };
+    current.onclose = () => {
+      if (socket !== current) return;
       clearTimeout(socketTimer);
-      if (!socketEstablished) useHttp();
-      else failSocket('实时连接已断开，未确认的操作不会自动重发。请重新连接。');
+      const wasEstablished = established; socket = null; socketEstablished = false;
+      if (!wasEstablished && !reconnecting) useHttp();
+      else failSocket('实时连接已断开，未确认的操作不会自动重发。');
     };
   }
   useSocket();
   window.addEventListener('pagehide', () => {
-    pageClosed = true; clearTimeout(socketTimer); events?.close(); socket?.close();
-    failSocket('网页已关闭');
-    for (const entry of ports.values()) { clearTimeout(entry.timer); entry.batch = []; entry.port.close(); }
-    ports.clear();
-    workerSubscriptions.clear();
-    sideChatSync?.stop?.(); sideChatSync = null;
-    void fetch('/api/client-close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ clientId: cfg.clientId }) }).catch(() => {});
+    pageSuspended = true;
+    clearTimeout(reconnectTimer); reconnectTimer = null;
   });
+  function resumePage() {
+    pageSuspended = false;
+    if (rebuildReason) { reloadWhenVisible(); return; }
+    if (!connected) { scheduleReconnect(true); return; }
+    const current = socket;
+    if (!current || current.readyState !== NativeSocket.OPEN || probingSocket === current) return;
+    probingSocket = current;
+    probeTimer = setTimeout(() => { probingSocket = null; if (!document.hidden) replaceUnresponsiveSocket(current); }, 4500);
+    try { current.send(JSON.stringify({type:'probe'})); } catch { replaceUnresponsiveSocket(current); }
+  }
+  window.addEventListener('pageshow', resumePage);
+  window.addEventListener('online', resumePage);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumePage(); });
   window.addEventListener('message', event => {
     if (event.source !== window || !['connect-app-host', 'codex_desktop:connect-app-server-manager'].includes(event.data?.type)) return;
     const port = event.data.port || event.ports[0]; if (!port) return;
@@ -808,7 +964,6 @@
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'aria-selected', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
-    window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {
@@ -818,6 +973,5 @@
       if (!root.querySelector('.startup-loader')) { clearTimeout(startupTimer); observer.disconnect(); }
     });
     observer.observe(root, { childList: true, subtree: true });
-    window.addEventListener('pagehide', () => { clearTimeout(startupTimer); observer.disconnect(); }, { once: true });
   }, { once: true });
 })();
