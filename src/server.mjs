@@ -62,6 +62,8 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
+  const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
+  if (!Number.isSafeInteger(clientResumeMs) || clientResumeMs < 10) throw new Error('Invalid client resume window');
   const sideChatStates = new Map();
   let recentConversation = null, recentConversationWrite = Promise.resolve();
   try { recentConversation = normalizeRecentConversation(JSON.parse(fs.readFileSync(recentConversationFile, 'utf8'))); }
@@ -399,7 +401,7 @@ export async function startGateway(options = {}) {
         client.stream?.destroy(); client.stream = null;
         client.response?.end();
         client.response = res;
-        client.connections = (client.connections || 0) + 1;
+        client.connections = 1;
         const compressed = contentEncoding(req.headers['accept-encoding'], true, ['gzip']) === 'gzip';
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
           Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}) });
@@ -409,9 +411,9 @@ export async function startGateway(options = {}) {
           stream.on('error', () => res.destroy()); stream.pipe(res);
           res.once('close', () => stream.destroy());
         }
-        push(client, { type: client.connections > 1 ? 'reset' : 'connected' });
+        push(client, { type: 'connected' });
         pushSideChatStates(client);
-        req.on('close', () => { if (client.response === res) { client.response = null; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), 10000); } });
+        req.on('close', () => { if (client.response === res) { client.response = null; client.connections = 0; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), clientResumeMs); } });
         return;
       }
       if (url.pathname === '/api/native' && req.method === 'POST') {
@@ -505,11 +507,9 @@ export async function startGateway(options = {}) {
           error => peer.send({ type: 'result', id: body.id, error: error.message }));
       });
       peer.on('close', () => {
-        if (!clients.has(client.id)) return;
-        if (!client.lastRequestId) {
-          client.socket = null; client.connections = 0;
-          client.timer = setTimeout(() => dispose(client.id), 60000);
-        } else dispose(client.id);
+        if (!clients.has(client.id) || client.socket !== peer) return;
+        client.socket = null; client.connections = 0;
+        client.timer = setTimeout(() => dispose(client.id), clientResumeMs);
       });
       peer.send({ type: 'connected' });
       pushSideChatStates(client);

@@ -7,10 +7,19 @@ import { SocketPeer } from '../src/websocket.mjs';
 class Socket extends EventEmitter {
   constructor() { super(); this.packets = []; this.writableLength = 0; }
   setNoDelay() {}
+  setKeepAlive() {}
   write(packet) { this.packets.push(packet); return true; }
   end(packet) { this.write(packet); this.destroy(); }
   destroy() { this.emit('close'); }
 }
+
+test('socket permits two missed mobile heartbeats before closing on the third', t => {
+  const socket = new Socket(), peer = new SocketPeer(socket, Buffer.alloc(0)); t.after(() => peer.close());
+  peer.heartbeatTick(); peer.heartbeatTick();
+  assert.equal(peer.closed, false);
+  assert.deepEqual(socket.packets.slice(-2).map(packet => unpack(packet).opcode), [9, 9]);
+  peer.heartbeatTick(); assert.equal(peer.closed, true);
+});
 function masked(data, opcode = 1, final = true) {
   const bytes = Buffer.from(data), key = Buffer.from([1, 3, 5, 7]);
   const header = Buffer.alloc(bytes.length < 126 ? 2 : 4);

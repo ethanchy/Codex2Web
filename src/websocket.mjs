@@ -33,18 +33,15 @@ export class SocketPeer extends EventEmitter {
     this.output = [];
     this.outputBytes = 0;
     this.delivery = Promise.resolve(); this.deliveryBytes = 0;
-    this.alive = true;
+    this.missedHeartbeats = 0;
     this.closed = false;
+    socket.setKeepAlive?.(true, 30000);
     socket.setNoDelay(true);
     socket.on('data', data => this.read(data));
     socket.on('error', () => this.close(1011));
     socket.on('end', () => this.close(1000));
     socket.on('close', () => this.finish());
-    this.heartbeat = setInterval(() => {
-      if (!this.alive) { this.close(1001); return; }
-      this.alive = false;
-      socket.write(frame(9));
-    }, 30000);
+    this.heartbeat = setInterval(() => this.heartbeatTick(), 30000);
     this.heartbeat.unref();
     if (head.length) setImmediate(() => this.read(head));
   }
@@ -83,7 +80,7 @@ export class SocketPeer extends EventEmitter {
         this.close(1000); return;
       }
       if (opcode === 9) { this.socket.write(frame(10, payload)); continue; }
-      if (opcode === 10) { this.alive = true; continue; }
+      if (opcode === 10) { this.missedHeartbeats = 0; continue; }
       if (opcode === 0 && !this.fragmentOpcode || [1, 2].includes(opcode) && this.fragmentOpcode) { this.close(1002); return; }
       if ([1, 2].includes(opcode)) this.fragmentOpcode = opcode;
       this.fragments.push(payload); this.fragmentBytes += size;
@@ -106,6 +103,12 @@ export class SocketPeer extends EventEmitter {
         finally { this.deliveryBytes -= message.length; }
       });
     }
+  }
+  heartbeatTick() {
+    if (this.closed) return;
+    this.missedHeartbeats++;
+    if (this.missedHeartbeats >= 3) { this.close(1001); return; }
+    this.socket.write(frame(9));
   }
   send(value) {
     if (this.closed) return false;

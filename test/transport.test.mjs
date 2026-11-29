@@ -44,7 +44,7 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
     'webview/assets/style.css': 'body{color:red}', 'webview/assets/123456.abcdef1234.js': 'globalThis.fixtureAsset=true;' });
   const bridge = new Bridge();
-  const gateway = await startGateway({ port: 0, bridge, settingsFile: path.join(dir, 'settings.json'), metadataFile: path.join(dir, 'gateway.json'), app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
+  const gateway = await startGateway({ port: 0, bridge, clientResumeMs: 100, settingsFile: path.join(dir, 'settings.json'), metadataFile: path.join(dir, 'gateway.json'), app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
   const peers = [];
   t.after(async () => {
     peers.forEach(peer => peer.close()); await gateway.stop();
@@ -124,8 +124,16 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.equal((await fetch(rootAssetUrl)).status, 401, 'root asset compatibility route remains private');
   assert.equal((await fetch(`${gateway.address}/assets/%5c..%5cpackage.json`, { headers: { Cookie: a.cookie } })).status, 403);
   peer.close();
+  await wait(20);
+  assert.equal(bridge.ports.has(port), true, 'a disconnected mobile client keeps its native ports during the resume window');
+  const resumed = await connectSocket(url, headers); peers.push(resumed); assert.equal(resumed.status, 101);
+  await until(() => resumed.messages.some(value => value.type === 'connected'));
+  resumed.send({ id: 28, operation: 'send', portId: port, data: 'resumed' });
+  await until(() => bridge.received.includes('resumed'));
+  assert.equal(bridge.received.filter(value => value === 'resumed').length, 1, 'resume continues with a new request id and never replays an old write');
+  resumed.close();
   await until(() => !bridge.ports.has(port));
-  assert.equal((await connectSocket(url, headers)).status, 403, 'disconnected clients with writes cannot replay operations');
+  assert.equal((await connectSocket(url, headers)).status, 403, 'the resumable client expires after its bounded retention window');
 });
 
 test('external proxy listener authenticates HTTP and WebSocket clients without granting local trust', async t => {

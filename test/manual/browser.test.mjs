@@ -530,6 +530,13 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const uploadBytes = upstreamBytes - uploadBefore;
   assert.ok(compressedBytes < 25600, `large repetitive update used ${compressedBytes} bytes downstream`);
   assert.ok(uploadBytes < 25600, `large repetitive upload used ${uploadBytes} bytes upstream`);
+  const resumeOrigin = await client.evaluate('performance.timeOrigin');
+  const resumeCount = await client.evaluate('window.__C2W_METRICS__.reconnects');
+  for (const socket of [...proxySockets]) socket.destroy();
+  await until(() => client.evaluate(`window.__C2W_METRICS__.reconnects>${resumeCount}&&!document.querySelector('#codex2web-status:not([hidden])')`));
+  assert.equal(await client.evaluate('performance.timeOrigin'), resumeOrigin, 'mobile transport recovery must not reload the workspace');
+  const resumed = await client.evaluate('window.probeBurst(20)');
+  assert.deepEqual(resumed.values, pipelined.values, 'the resumed transport continues with existing native ports');
   const fallbackScript = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: 'window.WebSocket=undefined' });
   await client.command('Page.navigate', { url: `${remoteAddress}/codex/index.html` });
   await until(() => client.evaluate('typeof window.probeBurst==="function"&&window.__C2W_METRICS__?.transport==="http"'));
