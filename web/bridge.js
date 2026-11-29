@@ -428,7 +428,7 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
-  let mobileSidebarTimer, mobileLeftCloseButton;
+  let mobileSidebarTimer, mobileSidebarSettleTimer, mobileLeftCloseButton;
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -483,6 +483,42 @@
       titlebarEndObserver.observe(anchor, { box: 'border-box' });
     }
   }
+  // The wide start slot includes invisible desktop layout space. Reserve only
+  // controls on the same row, in coordinates local to this titlebar (also RTL).
+  const rightTabViews = new WeakMap();
+  function syncRightTabLayout(rightOpen) {
+    for (const header of document.querySelectorAll('[data-app-shell-titlebar]')) {
+      const property = '--c2w-right-tabs-start';
+      const strip = header.querySelector('[data-app-shell-tab-strip-controller="right"]');
+      if (!rightOpen || !strip) {
+        rightTabViews.delete(header);
+        if (header.style.getPropertyValue(property)) header.style.removeProperty(property);
+        continue;
+      }
+      const bounds = header.getBoundingClientRect();
+      const rtl = getComputedStyle(header).direction === 'rtl';
+      let start = 0;
+      for (const control of header.querySelectorAll('[data-app-shell-header-slot="start"] :is(button,[role="button"])')) {
+        const rect = control.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue;
+        if (control.closest('[aria-hidden="true"],[inert]') || getComputedStyle(control).visibility !== 'visible') continue;
+        start = Math.max(start, rtl ? bounds.right - rect.left : rect.right - bounds.left);
+      }
+      const value = (Math.ceil(start) + 4) + 'px';
+      if (header.style.getPropertyValue(property) !== value) header.style.setProperty(property, value);
+      // Reveal a selection on open, selection change or resize. Leave manual
+      // horizontal scrolling alone on unrelated mutations.
+      const tab = strip.querySelector('[role="tab"][aria-selected="true"]');
+      const width = strip.clientWidth;
+      const last = rightTabViews.get(header);
+      if (!tab || !width || (last?.tab === tab && last.width === width)) continue;
+      rightTabViews.set(header, {tab, width});
+      const view = strip.getBoundingClientRect();
+      const item = tab.getBoundingClientRect();
+      if (item.left < view.left) strip.scrollLeft += item.left - view.left;
+      else if (item.right > view.right) strip.scrollLeft += item.right - view.right;
+    }
+  }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;
     syncTitlebarEndWidths();
@@ -510,7 +546,10 @@
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
       if (style.display === 'flex' && style.flexDirection === 'column' && parseFloat(style.paddingTop) > 80 && rect.width > 150) threadRightNewTab = element;
     }
-    const threadRightToggle = document.querySelector('[data-app-shell-workspace-layout-toggle="right-panel"]');
+    const threadRightToggles = [...document.querySelectorAll('[data-app-shell-workspace-layout-toggle="right-panel"]')];
+    const threadRightToggle = threadRightToggles.find(element => {
+      const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]');
+    }) || threadRightToggles.find(element => !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]')) || null;
     let shell = navigation?.closest('.app-shell-left-panel') || navigation?.closest('aside') || navigation?.parentElement || null;
     if (toggle && shell?.contains(toggle)) shell = navigation;
     for (const element of document.querySelectorAll('[data-c2w-sidebar-shell]')) {
@@ -544,12 +583,18 @@
       }
     }
     if (rightOpen) threadRightToggle?.setAttribute('data-c2w-mobile-right-full-toggle', '');
+    syncRightTabLayout(rightOpen);
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);
+    clearTimeout(mobileSidebarSettleTimer);
+    mobileSidebarSettleTimer = setTimeout(() => {
+      mobileSidebarSettleTimer = null;
+      if (!mobileSidebarTimer) syncMobileSidebar();
+    }, 120);
   }
   document.addEventListener('click', event => {
     const toggle = findSidebarToggle();
@@ -568,6 +613,7 @@
     }, 0);
   }, true);
   mobileSidebarMedia.addEventListener?.('change', scheduleMobileSidebarSync);
+  window.addEventListener('resize', scheduleMobileSidebarSync);
 
   const conversationWidthMedia = matchMedia('(min-width: 900px)');
   const conversationWidthKey = 'codex2web.conversationWidth';
@@ -760,7 +806,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
+      attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'aria-selected', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
     window.addEventListener('pagehide', () => { sidebarObserver.disconnect(); if (titlebarEndObserver) titlebarEndObserver.disconnect(); mobileLeftCloseButton?.remove(); }, { once: true });
     const root = document.getElementById('root');
