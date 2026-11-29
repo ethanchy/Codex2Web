@@ -151,7 +151,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const fixtureWasmScript = `const encoded=atob("${fixtureWasm.toString('base64')}"),bytes=new Uint8Array(encoded.length);for(let i=0;i<encoded.length;i++)bytes[i]=encoded.charCodeAt(i);new WebAssembly.Module(bytes);`;
   writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `<script src="/assets/test-root.js"></script>${startupLogo}</body>`),
     'webview/assets/test.css': 'body{color:red}', 'webview/assets/test-root.js': 'window.rootAssetLoaded=true;', 'webview/assets/async/416112.fixture.js': fixtureWasmScript });
-  gateway = await startGateway({ port: 0, bridge, dataRoot: runtimeDir,
+  gateway = await startGateway({ port: 0, bridge, dataRoot: runtimeDir, clientResumeMs: 2000,
     networkInterfaces: () => ({ ethernet: [{ address: '192.168.1.20', internal: false }], vpn: [{ address: '100.86.0.2', internal: false }, { address: 'fd00::7', internal: false }], ipv6: Array.from({ length: 10 }, (_, i) => ({ address: `2408:8256:2682:3fd2:abcd:1234:5678:${i + 10}`, internal: false })) }),
     settingsFile: path.join(runtimeDir, 'settings.json'), metadataFile: path.join(runtimeDir, 'gateway.json'), app: { asarPath, version: 'fixture-1', fingerprint: 'fixture-hash' } });
   const index = await fetch(gateway.address);
@@ -492,6 +492,9 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('window.__C2W_METRICS__.syncFallbacks'), beforeGetters);
   await bridge.client.evaluate('window.liveCounter=43');
   assert.equal(await client.evaluate('window.electronBridge.getLiveCounter()'), 43);
+  await client.evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:false}));window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:false}))');
+  const afterBackground = await client.evaluate('window.probeBurst(20)');
+  assert.deepEqual(afterBackground.values, Array.from({ length: 20 }, (_, i) => i), 'a non-BFCache mobile pagehide must suspend rather than destroy native ports');
   await client.command('Page.navigate', { url: gateway.address });
   await until(async () => (await bridge.request('inspect')).ports === 0);
   assert.equal((await bridge.request('inspect')).pendingGitRequests, 0);

@@ -391,19 +391,11 @@
     };
   }
   useSocket();
-  window.addEventListener('pagehide', event => {
-    if (event.persisted) { pageSuspended = true; return; }
-    pageClosed = true; clearTimeout(socketTimer); events?.close(); socket?.close();
-    clearTimeout(reconnectTimer);
-    failSocket('网页已关闭');
-    for (const entry of ports.values()) { clearTimeout(entry.timer); entry.batch = []; entry.port.close(); }
-    ports.clear();
-    workerSubscriptions.clear();
-    sideChatSync?.stop?.(); sideChatSync = null;
-    void fetch('/api/client-close', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf }, body: JSON.stringify({ clientId: cfg.clientId }) }).catch(() => {});
+  window.addEventListener('pagehide', () => {
+    pageSuspended = true;
+    clearTimeout(reconnectTimer); reconnectTimer = null;
   });
-  window.addEventListener('pageshow', event => {
-    if (!event.persisted) return;
+  window.addEventListener('pageshow', () => {
     pageSuspended = false;
     if (!connected) scheduleReconnect(true);
   });

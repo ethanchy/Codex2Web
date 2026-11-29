@@ -99,7 +99,7 @@ At viewport widths up to 700px, the official **Hide sidebar** button collapses b
 
 ### Mobile background recovery
 
-A WebSocket is considered lost only after three consecutive missed heartbeats, roughly 90 seconds; returning before an actual disconnect continues in place. After a real disconnect, the gateway retains that page's client and native ports for 10 minutes. The page reconnects with exponential backoff and retries immediately when it becomes visible, comes online, or returns from BFCache. Once transport recovers, the workspace reloads automatically, rebuilds the official UI state and ports, and opens the most recent conversation so missing background events cannot leave conversations, models, or sending stuck. Unconfirmed sends are never replayed; the authenticated session still lasts 24 hours.
+A WebSocket is considered lost only after three consecutive missed heartbeats, roughly 90 seconds; returning before an actual disconnect continues in place. A mobile `pagehide` only suspends recovery scheduling and does not proactively close the WebSocket, MessagePorts, or workers. On `pageshow`, an intact connection continues immediately. After a real disconnect, the gateway retains that page's client and native ports for 10 minutes. The page reconnects with exponential backoff and retries immediately when it becomes visible or comes online. Once transport recovers, the workspace reloads automatically, rebuilds the official UI state and ports, and opens the most recent conversation so missing background events cannot leave conversations, models, or sending stuck. Unconfirmed sends are never replayed; the authenticated session still lasts 24 hours.
 
 ### Touch input focus
 
