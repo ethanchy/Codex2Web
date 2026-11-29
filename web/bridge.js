@@ -43,6 +43,14 @@
   try { console.error = function(...values) { rememberBrowserError('console-error', values); return Reflect.apply(nativeConsoleError, this, values); }; } catch {}
   addEventListener('error', event => rememberBrowserError('window-error', [event.error || event.message]));
   addEventListener('unhandledrejection', event => rememberBrowserError('unhandled-rejection', [event.reason]));
+  const markdownFailurePattern = /Markdown.{0,40}(?:无法渲染|failed to render|couldn.t render|unable to render)/i;
+  function reportMarkdownFailure(node, existing = false) {
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (!element || !markdownFailurePattern.test(element.textContent || '')) return false;
+    const rect = element.getBoundingClientRect?.();
+    postBrowserDiagnostic('markdown-fallback', browserErrorBuffer, true, { existingFailure: existing, failureWidth: rect?.width || 0, failureHeight: rect?.height || 0, failureTop: rect?.top || 0 });
+    return true;
+  }
   // Newer App bundles use ParentNode.moveBefore(), while otherwise capable
   // Chromium-based browsers can predate that DOM API. Moving with
   // insertBefore is sufficient for the browser-hosted UI fallback.
@@ -730,15 +738,11 @@
   document.addEventListener('DOMContentLoaded', () => {
     markdownFailureObserver = new MutationObserver(mutations => {
       for (const mutation of mutations) for (const node of mutation.addedNodes) {
-        const text = node.nodeType === Node.TEXT_NODE ? node.parentElement?.textContent : node.textContent;
-        if (typeof text === 'string' && /Markdown.{0,40}(?:无法渲染|failed to render|couldn.t render|unable to render)/i.test(text)) {
-          const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-          const rect = element?.getBoundingClientRect?.();
-          postBrowserDiagnostic('markdown-fallback', browserErrorBuffer, true, { failureWidth: rect?.width || 0, failureHeight: rect?.height || 0, failureTop: rect?.top || 0 }); return;
-        }
+        if (reportMarkdownFailure(node)) return;
       }
     });
     markdownFailureObserver.observe(document.body, { childList: true, subtree: true });
+    reportMarkdownFailure(document.body, true);
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['aria-label', 'aria-pressed', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });

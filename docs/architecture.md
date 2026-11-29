@@ -109,7 +109,7 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 宽屏对话宽度复用官方 `--thread-content-responsive-max-width` 变量，因此消息、代码块和 composer 同步变化。适配层按每个聊天工具栏 header 匹配水平位置最近的 transcript；尚无消息时回退到可见编辑器。只有 header 比内容宽至少 56px 时显示按钮，双分栏不会错误使用整个窗口宽度。选择保存在当前 Origin 的 localStorage；“标准”删除变量覆盖，“自动”将变量设为 `100%`，随当前 pane 的可用宽度伸缩。
 
-网页兼容诊断在 bridge 注入最早阶段保留定长的控制台错误、全局异常和未处理 Promise rejection；检测到官方 Markdown 错误边界后，把最近错误与布尔型浏览器能力通过已认证、带 CSRF 且绑定 clientId 的同源端点写入当前 client 内存。服务端限制诊断条数、字符串长度和 capability 键，不持久化、不主动采集回答正文，并只向本机会话或该远端会话自身的 `/api/status` 返回。
+网页兼容诊断在 bridge 注入最早阶段保留定长的控制台错误、全局异常和未处理 Promise rejection；检测到官方 Markdown 错误边界后，把最近错误与布尔型浏览器能力通过已认证、带 CSRF 且绑定 clientId 的同源端点写入网关级定长内存环。服务端限制诊断条数、字符串长度和 capability 键，不持久化、不主动采集回答正文，并只向本机会话或该远端会话自身的 `/api/status` 返回。内存环不会随浏览器 client 的短时断开而删除，但会在网关重启时清空。
 
 侧边聊天不是 Electron preload 事件，而是每个 renderer 内独立的官方 `ThreadPanel` RouteScope 状态。`side-chat-sync.js` 从可见 React 树取得当前 RouteScope，使用官方 tab controller 观察并恢复 `side-conversation` 与 `work-side-conversation`。桌面 agent 和网页分别把白名单描述符交给网关；网关按父会话保留最多 64 份内存状态并广播给其他已认证客户端。状态包含会话标识、标题、临时／持久属性及 durable route，不包含消息正文，也不写入磁盘。
 

@@ -74,6 +74,7 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
+  const browserDiagnostics = [];
   const sideChatStates = new Map();
   const port = options.port ?? 4237;
   let lan = Boolean((options.lan ?? auth.settings.network?.lan) && auth.settings.password);
@@ -308,10 +309,13 @@ export async function startGateway(options = {}) {
       }
       if (url.pathname === '/api/status') {
         const appStatus = bridge.state === 'ready' ? { running: true, available: true } : await lifecycle.status();
+        const visibleBrowserDiagnostics = browserDiagnostics.filter(item => local && session.local || item.sessionId === session.id)
+          .map(({ sessionId: _sessionId, ...item }) => item);
         return json(res, { csrf: session.csrf, gatewayVersion: version, app: { version: app.version, fingerprint: app.fingerprint, ...appStatus }, bridge: { state: bridge.state, port: bridge.port, version: bridge.snapshot?.version },
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
           proxy: proxyStatus(local && session.local),
           addresses, diagnostics: bridge.diagnostics,
+          browserDiagnostics: visibleBrowserDiagnostics,
           performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : 'http', pending: client.pending, ...client.metrics, browserDiagnostics: client.browserDiagnostics })) });
       }
       if (url.pathname === '/api/connect' && req.method === 'POST') { await connect(); return json(res, { state: bridge.state }); }
@@ -400,6 +404,8 @@ export async function startGateway(options = {}) {
         const diagnostic = normalizeBrowserDiagnostic(body);
         client.browserDiagnostics.push(diagnostic);
         if (client.browserDiagnostics.length > 12) client.browserDiagnostics.splice(0, client.browserDiagnostics.length - 12);
+        browserDiagnostics.push({ ...diagnostic, clientId: client.id, sessionId: client.sessionId });
+        if (browserDiagnostics.length > 64) browserDiagnostics.splice(0, browserDiagnostics.length - 64);
         return json(res, { ok: true });
       }
       if (url.pathname === '/api/client-close' && req.method === 'POST') {

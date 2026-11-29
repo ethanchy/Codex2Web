@@ -49,6 +49,8 @@ test('browser rendering diagnostics are bounded, authenticated and memory-only',
   assert.match(bridge, /browserErrorBuffer\.length\s*>\s*12/);
   assert.match(server, /api\/browser-diagnostic[^]+requireClient\(body\.clientId,\s*session\)/);
   assert.match(server, /browserDiagnostics\.length\s*>\s*12/);
+  assert.match(server, /browserDiagnostics\.length\s*>\s*64/);
+  assert.match(server, /item\.sessionId\s*===\s*session\.id/);
   assert.doesNotMatch(server, /browserDiagnostics[^\n]+writeFile/);
 });
 test('narrow side panels hide their conversation underlay and occupy the full workspace', () => {

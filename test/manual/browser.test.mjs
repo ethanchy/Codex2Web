@@ -298,7 +298,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     await client.evaluate(`console.error(new Error('fixture markdown failure'));document.body.insertAdjacentHTML('beforeend','<div id="fixture-markdown-failure">Markdown failed to render</div>')`);
     const diagnostics = await until(async () => {
       const current = await (await fetch(`${gateway.address}/api/status`, { headers: { cookie } })).json();
-      const values = current.performance.flatMap(item => item.browserDiagnostics || []);
+      const values = current.browserDiagnostics || [];
       return values.some(item => item.kind === 'console-error') && values.some(item => item.kind === 'markdown-fallback') ? values : null;
     });
     assert.ok(diagnostics.some(item => item.messages.some(message => message.includes('fixture markdown failure'))));
