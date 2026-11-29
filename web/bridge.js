@@ -3,6 +3,7 @@
   if (!cfg) return;
   const browserErrorBuffer = [];
   let browserDiagnosticPosts = 0, lastBrowserDiagnostic = '', markdownFailureObserver;
+  let wasmCompatState = 'uninitialized', wasmCompatSourceBytes = 0, wasmCompatMatches = 0;
   const diagnosticString = value => {
     if (value instanceof Error) return `${value.name}: ${value.message}${value.stack ? `\n${value.stack}` : ''}`.slice(0, 4000);
     if (typeof value === 'string') return value.slice(0, 4000);
@@ -25,6 +26,7 @@
       flatMap: typeof Array.prototype.flatMap === 'function', structuredClone: typeof globalThis.structuredClone === 'function',
       compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function',
       urlParse: typeof URL.parse === 'function', urlCanParse: typeof URL.canParse === 'function', cssAnchor,
+      wasmCompatState, wasmCompatSourceBytes, wasmCompatMatches,
       ...extra,
     };
   };
@@ -62,18 +64,22 @@
   }
   // App 26.1120 uses the newer URL.parse()/URL.canParse() static APIs while
   // Android WebView 114 is otherwise capable of running the official UI.
-  const needsLegacyWasmCompat = typeof URL.parse !== 'function';
+  const needsLegacyWasmCompat = typeof URL.parse !== 'function' || /(?:Chrome|Chromium)\/1(?:0\d|1[0-9])\./.test(navigator.userAgent);
   if (typeof URL.parse !== 'function') Object.defineProperty(URL, 'parse', { configurable: true, writable: true,
     value(input, base) { try { return base === undefined ? new URL(input) : new URL(input, base); } catch { return null; } } });
   if (typeof URL.canParse !== 'function') Object.defineProperty(URL, 'canParse', { configurable: true, writable: true,
     value(input, base) { try { base === undefined ? new URL(input) : new URL(input, base); return true; } catch { return false; } } });
   let wasmCompatPending = needsLegacyWasmCompat, replayingFileReference = false;
+  wasmCompatState = needsLegacyWasmCompat ? 'starting' : 'not-needed';
   const wasmCompatReady = (async () => {
-    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') return false;
+    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') { wasmCompatState = 'unavailable'; return false; }
+    wasmCompatState = 'fetching';
     const response = await fetch('/api/compat/highlighter-wasm');
-    if (!response.ok || response.status === 204) return false;
+    if (!response.ok || response.status === 204) { wasmCompatState = `fetch-${response.status}`; return false; }
     const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module;
-    try { new NativeModule(source); return false; } catch {}
+    wasmCompatSourceBytes = source.byteLength;
+    try { new NativeModule(source); wasmCompatState = 'native-supported'; return false; } catch {}
+    wasmCompatState = 'compiling';
     const compiled = await WebAssembly.compile(source);
     const sameSource = value => {
       let bytes;
@@ -86,13 +92,16 @@
     };
     function CompatibleModule(value) {
       if (!new.target) return Reflect.apply(NativeModule, this, [value]);
-      if (sameSource(value)) return compiled;
+      if (sameSource(value)) { wasmCompatMatches++; wasmCompatState = 'reused'; return compiled; }
+      wasmCompatState = `miss-${value?.byteLength ?? value?.length ?? 'unknown'}`;
       return Reflect.construct(NativeModule, [value], new.target === CompatibleModule ? NativeModule : new.target);
     }
     CompatibleModule.prototype = NativeModule.prototype; Object.setPrototypeOf(CompatibleModule, NativeModule);
     Object.defineProperty(WebAssembly, 'Module', { configurable: true, writable: true, value: CompatibleModule });
+    wasmCompatState = 'installed';
     return true;
-  })().catch(error => { rememberBrowserError('wasm-compat-error', [error]); return false; }).finally(() => { wasmCompatPending = false; });
+  })().catch(error => { wasmCompatState = `error-${error?.name || 'unknown'}`; rememberBrowserError('wasm-compat-error', [error]); return false; })
+    .finally(() => { wasmCompatPending = false; postBrowserDiagnostic('wasm-compat-state', [wasmCompatState], true); });
   Object.defineProperty(globalThis, '__C2W_WASM_COMPAT_READY__', { value: wasmCompatReady });
   document.addEventListener('click', event => {
     if (!wasmCompatPending || replayingFileReference || event.button !== 0) return;
