@@ -71,7 +71,9 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   }
   assert.equal((await connectSocket(url, { ...headers, Cookie: b.cookie, 'Sec-WebSocket-Protocol': `c2w-v1.${b.cfg.csrf}` })).status, 403);
   const peer = await connectSocket(url, headers); peers.push(peer); assert.equal(peer.status, 101);
-  await until(() => peer.messages.some(value => value.type === 'connected'));
+  const firstHello = await until(() => peer.messages.find(value => value.type === 'connected'));
+  assert.equal((await connectSocket(url, headers)).status, 403);
+  assert.equal((await connectSocket(url, { ...headers, 'Sec-WebSocket-Protocol': headers['Sec-WebSocket-Protocol'] + ', c2w-resume.invalid' })).status, 403);
   const port = '12345678-1234-1234-1234-123456789abc';
   peer.send({ id: 1, operation: 'call', method: 'readSlow', args: [] });
   peer.send({ id: 2, operation: 'connect', portId: port });
@@ -123,22 +125,28 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.match(rootAsset.headers.get('cache-control'), /immutable/);
   assert.equal((await fetch(rootAssetUrl)).status, 401, 'root asset compatibility route remains private');
   assert.equal((await fetch(`${gateway.address}/assets/%5c..%5cpackage.json`, { headers: { Cookie: a.cookie } })).status, 403);
-  peer.close();
-  await wait(20);
   assert.equal(bridge.ports.has(port), true, 'a disconnected mobile client keeps its native ports during the resume window');
-  const resumed = await connectSocket(url, headers); peers.push(resumed); assert.equal(resumed.status, 101);
+  const priorCursor = Math.max(...peer.messages.map(m => m.seq || 0));
+  const takeover = { ...headers, 'Sec-WebSocket-Protocol': headers['Sec-WebSocket-Protocol'] + ', c2w-resume.' + firstHello.resumeKey };
+  assert.equal((await connectSocket(url, { ...takeover, Cookie: b.cookie })).status, 403);
+  const resumed = await connectSocket(url + '&after=' + priorCursor, takeover); peers.push(resumed); assert.equal(resumed.status, 101);
   assert.equal((await until(() => resumed.messages.find(value => value.type === 'connected'))).reload, false, 'an idle disconnect can resume without rebuilding UI state');
   resumed.send({ id: 28, operation: 'send', portId: port, data: 'resumed' });
   await until(() => bridge.received.includes('resumed'));
+  const delivered = await until(() => resumed.messages.find(m => m.id === 28));
   assert.equal(bridge.received.filter(value => value === 'resumed').length, 1, 'resume continues with a new request id and never replays an old write');
   resumed.close();
   await wait(20);
   bridge.emit('event', { type: 'event', clientId: a.cfg.clientId, channel: 'missed-while-offline', args: [], ports: [] });
-  const stale = await connectSocket(url, headers); peers.push(stale); assert.equal(stale.status, 101);
-  assert.equal((await until(() => stale.messages.find(value => value.type === 'connected'))).reload, true, 'a missed desktop event requires a full UI state rebuild');
+  const stale = await connectSocket(url + '&after=' + delivered.seq, headers); peers.push(stale); assert.equal(stale.status, 101);
+  const recovered = await until(() => stale.messages.find(value => value.type === 'connected'));
+  assert.equal(recovered.reload, false);
+  assert.equal(recovered.accepted, 28);
+  assert.deepEqual(stale.messages.map(m => m.channel || m.type), ['missed-while-offline', 'connected']);
   stale.close();
   await until(() => !bridge.ports.has(port));
   assert.equal((await connectSocket(url, headers)).status, 403, 'the resumable client expires after its bounded retention window');
+  assert.equal((await fetch(gateway.address + '/api/client-state?clientId=' + a.cfg.clientId, {headers:{cookie:a.cookie}})).status, 410);
 });
 
 test('external proxy listener authenticates HTTP and WebSocket clients without granting local trust', async t => {

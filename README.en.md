@@ -99,7 +99,7 @@ At viewport widths up to 700px, the official **Hide sidebar** button collapses b
 
 ### Mobile background recovery
 
-A WebSocket is considered lost only after three consecutive missed heartbeats, roughly 90 seconds; returning before an actual disconnect continues in place. A mobile `pagehide` only suspends recovery scheduling and does not proactively close the WebSocket, MessagePorts, or workers. On `pageshow`, an intact connection continues immediately. After a real disconnect, the gateway retains that page's client and native ports for 10 minutes. The page reconnects with exponential backoff and retries immediately when it becomes visible or comes online. An idle disconnect with no missed desktop events or uncertain requests resumes in place. The workspace reloads and opens the most recent conversation only when the server recorded missed events or the browser had an unconfirmed operation, avoiding both needless logo loads and a half-connected UI. Unconfirmed sends are never replayed; the authenticated session still lasts 24 hours.
+After a disconnect the gateway retains the page’s native ports for ten minutes. On return, the same page catches up from its last processed message, including streamed replies and results of WebSocket requests already accepted by the gateway. This preserves drafts and scroll position. The workspace starts fresh if the browser discards the document, the client expires, the delivery history has a gap, or a transmitted request never reached the gateway. The launch center reports the page load reason and number of messages recovered.
 
 ### Touch input focus
 

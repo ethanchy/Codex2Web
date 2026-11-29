@@ -22,7 +22,7 @@ window.received=[];window.liveCounter=42;window.workerListeners=new Map;
 window.electronBridge={
 isNewFeatureEnabled:()=>false,getLiveCounter:()=>liveCounter,getPlatform:()=>'win32',
 getSentryInitOptions:()=>({appVersion:'fixture-1'}),getBuildFlavor:()=>'prod',getSystemThemeVariant:()=>'light',getAppSessionId:()=>'fixture-session',getInitialSidebarBootstrap:()=>null,getSharedObjectSnapshotValue:key=>key==='theme'?'light':undefined,
-sendMessageFromView:async value=>{received.push(value);if(value.type==='flow-probe')return value.sequence;window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
+sendMessageFromView:async value=>{received.push(value);if(value.type==='hold-until-reconnect')return new Promise(resolve=>window.finishRecoveryCall=()=>resolve('original reply'));if(value.type==='flow-probe')return value.sequence;window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
 sendWorkerMessageFromView:async(workerId,value)=>{queueMicrotask(()=>{for(const fn of workerListeners.get(workerId)||[])fn({workerId,echo:value});});return true;},
 subscribeToWorkerMessages:(workerId,fn)=>{let set=workerListeners.get(workerId);if(!set)workerListeners.set(workerId,set=new Set);set.add(fn);return()=>{set.delete(fn);if(!set.size)workerListeners.delete(workerId);};},
 connectGitWorker:async requestId=>{const {port1,port2}=new MessageChannel();port2.onmessage=e=>port2.postMessage(e.data);port2.start();window.postMessage({type:'codex_desktop:git-worker-port',requestId},location.origin,[port1]);return true;}
@@ -502,11 +502,17 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(status.bridge.state, 'ready');
   // Add 100 ms in each direction at the TCP stream, preserving packet order.
   // This affects both WebSocket data and the legacy HTTP/SSE fallback equally.
+  let pauseProxy = false, dropUpstream = false, droppedFrames = 0;
+  let wsDownstream, silentDownstream;
   proxy = net.createServer(downstream => {
+    if (pauseProxy) { downstream.destroy(); return; }
     const upstream = net.connect(gateway.server.address().port, '127.0.0.1');
     for (const socket of [downstream, upstream]) { socket.setNoDelay(true); proxySockets.add(socket); socket.on('close', () => proxySockets.delete(socket)); socket.on('error', () => {}); }
     const forward = (source, target, count) => {
       source.on('data', data => {
+        if (!count && data.subarray(0, 16).toString().startsWith('GET /api/socket?')) wsDownstream = downstream;
+        if (downstream === silentDownstream) return;
+        if (!count && dropUpstream) { droppedFrames++; return; }
         if (count) downstreamBytes += data.length; else upstreamBytes += data.length;
         const timer = setTimeout(() => { proxyTimers.delete(timer); if (!target.destroyed) target.write(data); }, 100);
         proxyTimers.add(timer);
@@ -539,12 +545,66 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate(`performance.timeOrigin===${JSON.stringify(resumeOrigin)}&&window.__C2W_METRICS__.reconnects>${resumeCount}&&!document.querySelector('#codex2web-status:not([hidden])')`));
   const resumed = await client.evaluate('window.probeBurst(20)');
   assert.deepEqual(resumed.values, pipelined.values, 'an idle mobile disconnect resumes in place');
+  await t.test('foreground probe replaces a silent TCP connection without waiting for server heartbeat expiry', async () => {
+    assert.ok(wsDownstream);
+    const count = await client.evaluate('window.__C2W_METRICS__.reconnects');
+    silentDownstream = wsDownstream;
+    try {
+      await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))");
+      await until(() => client.evaluate(`window.__C2W_METRICS__.reconnects>${count}`), 12000);
+      assert.equal(await client.evaluate('performance.timeOrigin'), resumeOrigin);
+    } finally { silentDownstream = null; }
+  });
+  await t.test('background replies and desktop events resume on the same document and MessagePort', async () => {
+    const owner = await client.evaluate('window.__C2W_CONFIG__.clientId');
+    // Keep both ends of this exact port across the simulated lock screen.
+    await bridge.client.evaluate(`addEventListener('message', function remember(e) {
+      if(e.data?.type!=='connect-app-host') return;
+      window.offlinePort=e.ports[0] || e.data.port; removeEventListener('message',remember);
+    })`);
+    await client.evaluate(`(() => {const {port1,port2}=new MessageChannel();
+      window.recoveryEvents=[]; window.streamingPort=port2; port2.onmessage=e=>recoveryEvents.push(e.data);
+      window.postMessage({type:'connect-app-host',port:port1},location.origin,[port1]);})()`);
+    await until(() => bridge.client.evaluate('Boolean(window.offlinePort)'));
+    await client.evaluate("void (window.offlineReply=electronBridge.sendMessageFromView({type:'hold-until-reconnect'}))");
+    await until(() => bridge.client.evaluate('Boolean(window.finishRecoveryCall)'));
+    pauseProxy = true;
+    await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))");
+    await client.command('Page.setWebLifecycleState', {state:'frozen'});
+    try {
+      for (const socket of [...proxySockets]) socket.destroy();
+      await bridge.client.evaluate("offlinePort.postMessage({chunk:1}); offlinePort.postMessage({chunk:2}); finishRecoveryCall()");
+      await wait(150);
+    } finally {
+      pauseProxy = false;
+      await client.command('Page.setWebLifecycleState', {state:'active'});
+      // Thawing a renderer does not necessarily bring a tab to the foreground.
+      await dashboardClient.command('Page.bringToFront');
+      await client.command('Page.bringToFront');
+    }
+    assert.equal(await client.evaluate('document.visibilityState'), 'visible');
+    await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))");
+    await until(() => client.evaluate('recoveryEvents.some(e=>e.chunk===2)'));
+    assert.equal(await client.evaluate('window.offlineReply'), 'original reply');
+    assert.equal(await client.evaluate('performance.timeOrigin'), resumeOrigin);
+    assert.equal(await client.evaluate('window.__C2W_CONFIG__.clientId'), owner);
+    assert.equal(await bridge.client.evaluate("received.filter(v=>v.type==='hold-until-reconnect').length"), 1);
+    await client.evaluate("window.streamingPort.postMessage({chunk:3})");
+    await until(() => client.evaluate('recoveryEvents.some(e=>e.chunk===3)'));
+    assert.deepEqual(await client.evaluate('recoveryEvents.filter(e=>e.chunk).map(e=>e.chunk)'), [1,2,3]);
+  });
   const reloadOrigin = await client.evaluate('performance.timeOrigin');
-  await client.evaluate('(()=>{window.pendingDrop=window.probeBurst(20).catch(error=>error.message);return true})()');
+  await until(() => client.evaluate('window.__C2W_METRICS__.pending===0 && window.__C2W_METRICS__.queued===0'));
+  dropUpstream = true;
+  await client.evaluate("void (window.pendingDrop=electronBridge.sendMessageFromView({type:'unaccepted-probe'}).catch(error=>error.message))");
+  await until(() => droppedFrames > 0);
   for (const socket of [...proxySockets]) socket.destroy();
+  dropUpstream = false;
   await until(() => client.evaluate(`performance.timeOrigin!==${JSON.stringify(reloadOrigin)}&&typeof window.probeBurst==='function'&&window.__C2W_METRICS__?.transport==='websocket'`));
   const rebuilt = await client.evaluate('window.probeBurst(20)');
   assert.deepEqual(rebuilt.values, pipelined.values, 'a disconnect with uncertain operations reloads and rebuilds native ports automatically');
+  assert.equal(await client.evaluate('window.__C2W_METRICS__.loadCause'), 'unaccepted-request');
+  assert.equal(await bridge.client.evaluate("received.filter(v=>v.type==='unaccepted-probe').length"), 0);
   const fallbackScript = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: 'window.WebSocket=undefined' });
   await client.command('Page.navigate', { url: `${remoteAddress}/codex/index.html` });
   await until(() => client.evaluate('typeof window.probeBurst==="function"&&window.__C2W_METRICS__?.transport==="http"'));
@@ -553,6 +613,21 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.ok(fallback.elapsed < 2500, `batched HTTP fallback took ${fallback.elapsed} ms`);
   const fallbackStartup = await client.evaluate('window.probeBurst(1200)');
   assert.deepEqual(fallbackStartup.values, Array.from({ length: 1200 }, (_, i) => i));
+  await t.test('SSE resumes from its processed cursor with the same open page', async () => {
+    const owner = await client.evaluate('window.__C2W_CONFIG__.clientId');
+    const origin = await client.evaluate('performance.timeOrigin');
+    await client.evaluate("window.sseRecovery=[];window.addEventListener('message',e=>{if(e.data?.fixtureChunk)window.sseRecovery.push(e.data.fixtureChunk)})");
+    pauseProxy = true;
+    for (const socket of [...proxySockets]) socket.destroy();
+    try {
+      await wait(100);
+      for (const chunk of [1,2]) bridge.emit('event', {type:'event', clientId:owner, channel:'window-message', args:[{fixtureChunk:chunk}]});
+    } finally { pauseProxy = false; }
+    await client.evaluate("window.dispatchEvent(new Event('online'))");
+    await until(() => client.evaluate('window.sseRecovery.length===2'));
+    assert.equal(await client.evaluate('performance.timeOrigin'), origin);
+    assert.deepEqual(await client.evaluate('window.sseRecovery'), [1,2]);
+  });
   const fallbackBefore = downstreamBytes;
   const fallbackUploadBefore = upstreamBytes;
   assert.equal(await client.evaluate('window.probeLargeEvent(256000)'), 256000);
