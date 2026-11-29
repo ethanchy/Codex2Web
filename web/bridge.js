@@ -127,9 +127,18 @@
     const banner = document.getElementById('codex2web-status'); if (banner) banner.hidden = true;
   }
   function markConnected() {
-    if (reconnectStartedAt) metrics.reconnects++;
+    const resumed = Boolean(reconnectStartedAt);
+    if (resumed) metrics.reconnects++;
     connected = true; firstConnection = false; socketFailure = '';
     reconnectStartedAt = 0; reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
+    if (resumed) {
+      const error = new Error('连接已恢复，正在重新同步会话状态');
+      for (const waiter of connectionWaiters) { clearTimeout(waiter.timer); waiter.reject(error); }
+      connectionWaiters.clear();
+      showNotice('连接已恢复，正在重新同步当前会话。');
+      setTimeout(() => { if (!pageClosed) location.reload(); }, 50);
+      return;
+    }
     for (const waiter of connectionWaiters) { clearTimeout(waiter.timer); waiter.resolve(); }
     connectionWaiters.clear(); hideNotice(); scheduleSocket();
   }
