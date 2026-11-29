@@ -127,11 +127,16 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   await wait(20);
   assert.equal(bridge.ports.has(port), true, 'a disconnected mobile client keeps its native ports during the resume window');
   const resumed = await connectSocket(url, headers); peers.push(resumed); assert.equal(resumed.status, 101);
-  await until(() => resumed.messages.some(value => value.type === 'connected'));
+  assert.equal((await until(() => resumed.messages.find(value => value.type === 'connected'))).reload, false, 'an idle disconnect can resume without rebuilding UI state');
   resumed.send({ id: 28, operation: 'send', portId: port, data: 'resumed' });
   await until(() => bridge.received.includes('resumed'));
   assert.equal(bridge.received.filter(value => value === 'resumed').length, 1, 'resume continues with a new request id and never replays an old write');
   resumed.close();
+  await wait(20);
+  bridge.emit('event', { type: 'event', clientId: a.cfg.clientId, channel: 'missed-while-offline', args: [], ports: [] });
+  const stale = await connectSocket(url, headers); peers.push(stale); assert.equal(stale.status, 101);
+  assert.equal((await until(() => stale.messages.find(value => value.type === 'connected'))).reload, true, 'a missed desktop event requires a full UI state rebuild');
+  stale.close();
   await until(() => !bridge.ports.has(port));
   assert.equal((await connectSocket(url, headers)).status, 403, 'the resumable client expires after its bounded retention window');
 });

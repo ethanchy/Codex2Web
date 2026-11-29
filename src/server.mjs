@@ -115,8 +115,11 @@ export async function startGateway(options = {}) {
     compatibilityWasm = { fingerprint: app.fingerprint, data }; return data;
   }
   function push(client, message) {
-    if (client.socket) { client.socket.send(message); return; }
-    if (!client.response || client.response.destroyed) return;
+    if (client.socket) {
+      if (!client.socket.send(message) && client.everConnected) client.needsReload = true;
+      return;
+    }
+    if (!client.response || client.response.destroyed) { if (client.everConnected) client.needsReload = true; return; }
     if (client.response.writableLength + (client.stream?.writableLength || 0) > 8 * 1024 * 1024) { client.response.destroy(); return; }
     (client.stream || client.response).write(`data: ${JSON.stringify(message)}\n\n`);
   }
@@ -401,7 +404,8 @@ export async function startGateway(options = {}) {
         client.stream?.destroy(); client.stream = null;
         client.response?.end();
         client.response = res;
-        client.connections = 1;
+        const resumed = Boolean(client.everConnected), reload = Boolean(client.needsReload);
+        client.everConnected = true; client.needsReload = false; client.connections = 1;
         const compressed = contentEncoding(req.headers['accept-encoding'], true, ['gzip']) === 'gzip';
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
           Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}) });
@@ -411,9 +415,9 @@ export async function startGateway(options = {}) {
           stream.on('error', () => res.destroy()); stream.pipe(res);
           res.once('close', () => stream.destroy());
         }
-        push(client, { type: 'connected' });
+        push(client, { type: 'connected', resumed, reload });
         pushSideChatStates(client);
-        req.on('close', () => { if (client.response === res) { client.response = null; client.connections = 0; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), clientResumeMs); } });
+        req.on('close', () => { if (client.response === res) { if (client.pending) client.needsReload = true; client.response = null; client.connections = 0; client.stream?.destroy(); client.stream = null; client.timer = setTimeout(() => dispose(client.id), clientResumeMs); } });
         return;
       }
       if (url.pathname === '/api/native' && req.method === 'POST') {
@@ -463,7 +467,7 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           let data = await archive.readAsync(entry);
           const id = crypto.randomUUID();
-          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
+          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), everConnected: false, needsReload: false, metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
@@ -494,6 +498,8 @@ export async function startGateway(options = {}) {
       if (client.external !== external || client.connections) throw new Error('Client already connected');
       const peer = upgradeSocket(req, socket, head, protocol, url.searchParams.get('compression') === 'gzip');
       if (!peer) return;
+      const resumed = Boolean(client.everConnected), reload = Boolean(client.needsReload);
+      client.everConnected = true; client.needsReload = false;
       clearTimeout(client.timer); client.connections = 1; client.socket = peer;
       peer.on('message', text => {
         let body;
@@ -503,15 +509,17 @@ export async function startGateway(options = {}) {
           client.lastRequestId = body.id;
           if (auth.getSession(req) !== session) throw new Error('Session expired');
         } catch { peer.close(1008); return; }
-        void native(body, client, Buffer.byteLength(text)).then(result => peer.send({ type: 'result', id: body.id, result }),
-          error => peer.send({ type: 'result', id: body.id, error: error.message }));
+        void native(body, client, Buffer.byteLength(text)).then(result => {
+          if (!peer.send({ type: 'result', id: body.id, result })) client.needsReload = true;
+        }, error => { if (!peer.send({ type: 'result', id: body.id, error: error.message })) client.needsReload = true; });
       });
       peer.on('close', () => {
         if (!clients.has(client.id) || client.socket !== peer) return;
+        if (client.pending) client.needsReload = true;
         client.socket = null; client.connections = 0;
         client.timer = setTimeout(() => dispose(client.id), clientResumeMs);
       });
-      peer.send({ type: 'connected' });
+      peer.send({ type: 'connected', resumed, reload });
       pushSideChatStates(client);
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
   }

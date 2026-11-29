@@ -126,12 +126,13 @@
   function hideNotice() {
     const banner = document.getElementById('codex2web-status'); if (banner) banner.hidden = true;
   }
-  function markConnected() {
+  let reconnectNeedsReload = false;
+  function markConnected(reloadRequired = false) {
     const resumed = Boolean(reconnectStartedAt);
     if (resumed) metrics.reconnects++;
     connected = true; firstConnection = false; socketFailure = '';
     reconnectStartedAt = 0; reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
-    if (resumed) {
+    if (resumed && (reloadRequired || reconnectNeedsReload)) {
       const error = new Error('连接已恢复，正在重新同步会话状态');
       for (const waiter of connectionWaiters) { clearTimeout(waiter.timer); waiter.reject(error); }
       connectionWaiters.clear();
@@ -139,6 +140,7 @@
       setTimeout(() => { if (!pageClosed) location.reload(); }, 50);
       return;
     }
+    reconnectNeedsReload = false;
     for (const waiter of connectionWaiters) { clearTimeout(waiter.timer); waiter.resolve(); }
     connectionWaiters.clear(); hideNotice(); scheduleSocket();
   }
@@ -308,7 +310,7 @@
       else item.resolve(decoder(message.result));
       return;
     }
-    if (message.type === 'connected') { markConnected(); return; }
+    if (message.type === 'connected') { markConnected(Boolean(message.reload)); return; }
     if (message.type === 'reset') { connected = false; showNotice('连接已更新。重新连接后读取 App 的当前状态，未确认的操作不会自动重发。', true); return; }
     if (message.type === 'side-chat-state') {
       if (sideChatSync) void sideChatSync.apply(message.state);
@@ -333,6 +335,7 @@
   function failSocket(message, retry = true) {
     connected = false;
     clearTimeout(drainTimer); drainTimer = null;
+    if (pending.size || socketQueue.length) reconnectNeedsReload = true;
     const error = transportError(message);
     for (const item of pending.values()) { clearTimeout(item.timer); item.reject(error); }
     pending.clear();

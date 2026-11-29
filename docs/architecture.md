@@ -54,7 +54,7 @@ App Host 首批回复可能先于 HTTP 连接确认到达。浏览器立即注�
 
 WebSocket 初次连接不可用时回退 HTTP／SSE。同一端口最多合并 64 条消息，通过一次本地调用顺序转发；WebSocket 在当前事件轮次后收集发送，HTTP 收集窗口 4 毫秒。WebSocket 最多同时等待 64 个回执，其余请求进入最多 8192 项、16 MiB 的队列，收到回执后继续发送，避免正常初始化突发消息触及服务端的保护上限。等待发送最多 60 秒，已发请求等待回执最多 30 秒。大请求和回复可压缩；SSE 的 gzip 使用 `Z_SYNC_FLUSH`，保持事件即时到达。两种传输均限制队列和数据大小，异常时明确报错，不静默重试写操作。
 
-客户端和端口都有独立 ID。WebSocket 连续三次、约 90 秒未收到 Pong 才关闭；TCP 同时启用 keepalive。`pagehide` 只将网页标记为 suspended 并暂停重连计时，不关闭传输、MessagePort、worker 或侧聊；任意 `pageshow` 解除暂停，原连接仍有效时不 reload。意外断线后服务端保留客户端、原生端口、Git 请求与 worker 订阅 10 分钟，同一认证会话可携原 `clientId` 和严格递增请求号重新附着。网页使用 0／0.5／1／2／5／10／30 秒退避，并在 visible、online 与 pageshow 时立即尝试。由于官方 UI 的增量事件没有可重放日志，传输恢复后自动 reload，以新 client bootstrap 全部官方状态和端口，再由最近会话恢复当前上下文；这避免“socket 已恢复但 React 状态缺事件”的半连接。已发或排队但未确认的写操作会失败并从浏览器队列清除，绝不自动重放。真正关闭的页面由底层连接关闭触发服务端 10 分钟后回收。
+客户端和端口都有独立 ID。WebSocket 连续三次、约 90 秒未收到 Pong 才关闭；TCP 同时启用 keepalive。`pagehide` 只将网页标记为 suspended 并暂停重连计时，不关闭传输、MessagePort、worker 或侧聊；任意 `pageshow` 解除暂停，原连接仍有效时不 reload。意外断线后服务端保留客户端、原生端口、Git 请求与 worker 订阅 10 分钟，同一认证会话可携原 `clientId` 和严格递增请求号重新附着。网页使用 0／0.5／1／2／5／10／30 秒退避，并在 visible、online 与 pageshow 时立即尝试。服务端在断线期间无法投递 bridge 事件或请求结果时设置 `needsReload`；浏览器存在 pending／queued 请求时也设置本地重建标志。两者都没有时原地恢复并保留 React 状态；任一标志存在时才 reload，以新 client bootstrap 全部官方状态和端口，再由最近会话恢复上下文。已发或排队但未确认的写操作会失败并从浏览器队列清除，绝不自动重放。真正关闭的页面由底层连接关闭触发服务端 10 分钟后回收。
 
 ## 资源与弱网性能
 
