@@ -24,6 +24,13 @@
     if (typeof conversationId !== 'string' || !conversationId) return null;
     return { routeKind: route.routeKind, conversationId, hostId: typeof route.hostId === 'string' ? route.hostId : null };
   }
+  function recentOf(route) {
+    const parent = parentOf(route);
+    if (!parent || typeof route.pathname !== 'string' || !route.pathname.startsWith('/')) return null;
+    return { ...parent, routeConversationId: typeof route.routeConversationId === 'string' ? route.routeConversationId : parent.conversationId,
+      clientThreadId: typeof route.clientThreadId === 'string' ? route.clientThreadId : null, pathname: route.pathname,
+      routeTemplate: typeof route.routeTemplate === 'string' ? route.routeTemplate : null, search: typeof route.search === 'string' ? route.search : '' };
+  }
   const parentKey = parent => `${parent?.routeKind || ''}\0${parent?.hostId || ''}\0${parent?.conversationId || ''}`;
   const visible = element => {
     if (!element || element.closest?.('[data-app-shell-active-page="false"]')) return false;
@@ -36,9 +43,9 @@
 
   globalThis.__codex2webInstallSideChatSync = function installSideChatSync(options = {}) {
     let stopped = false, runtime = null, current = null, unsubscribe = null, applying = false, bindTimer = null;
-    let lastHash = '', initialBound = false;
+    let lastHash = '', lastRecentKey = '', initialBound = false, resumeFinished = false, resumeDeadline = 0, resumeSidebarExpanded = false;
     const pending = new Map();
-    const status = { available: false, bound: false, error: '', parent: null, tabs: 0 };
+    const status = { available: false, bound: false, resumed: false, error: '', parent: null, tabs: 0 };
     const report = error => { status.error = String(error?.message || error).slice(0, 500); options.report?.(status.error); };
 
     async function loadRuntime() {
@@ -65,7 +72,7 @@
       }
       if (!side?.sideChatTabType || typeof component !== 'function') throw new Error('Official side chat modules are unavailable');
       if (!['XXJV', 'tSEg', 'QcW8'].every(registered)) throw new Error('Official thread panel modules are unavailable');
-      const threadPanel = require('XXJV'), routeToken = require('tSEg').GD, shell = require('QcW8');
+      const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
       const panel = threadPanel.A0('right');
       if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
       runtime = { require, side, component, threadPanel, routeToken, shell, panel };
@@ -86,11 +93,40 @@
       return null;
     }
 
-    function findScope(routeToken) {
-      const selector = '[data-app-shell-focus-area="right-panel"],[class*="transcriptContent-"],[data-app-shell-workspace-layout-toggle]';
+    function findScope(routeToken, allowUnbound = false) {
+      const selector = '[data-app-shell-focus-area="right-panel"],[class*="transcriptContent-"],[data-codex-composer-root],[data-app-shell-main-titlebar],[data-app-shell-workspace-layout-toggle]';
       const candidates = [...document.querySelectorAll(selector)].filter(visible);
-      for (const element of candidates) { const scope = scopeFrom(element, routeToken); if (parentOf(scope?.value)) return scope; }
+      let fallback = null;
+      for (const element of candidates) {
+        const scope = scopeFrom(element, routeToken); if (!scope) continue;
+        if (parentOf(scope.value)) return scope;
+        fallback ||= scope;
+      }
+      return allowUnbound ? fallback : null;
+    }
+
+    function conversationIdForRow(element) {
+      const key = Object.getOwnPropertyNames(element || {}).find(name => name.startsWith('__reactFiber$'));
+      for (let fiber = key ? element[key] : null, depth = 0; fiber && depth < 18; fiber = fiber.return, depth++) {
+        for (const props of [fiber.memoizedProps, fiber.pendingProps]) {
+          if (typeof props?.conversationId === 'string') return props.conversationId;
+          const threadKey = props?.['data-app-action-sidebar-thread-id'] || props?.dataAttributes?.['data-app-action-sidebar-thread-id'];
+          if (typeof threadKey === 'string') return threadKey.startsWith('local:') ? threadKey.slice(6) : props?.conversationId || null;
+        }
+      }
       return null;
+    }
+
+    function findRecentRow(conversationId) {
+      const matches = [...document.querySelectorAll('[data-interactive-row-button="true"]')].filter(element => conversationIdForRow(element) === conversationId);
+      return matches.find(visible) || matches[0] || null;
+    }
+
+    function expandMobileSidebarForResume() {
+      if (resumeSidebarExpanded || !matchMedia('(max-width: 700px)').matches) return false;
+      const toggle = [...document.querySelectorAll('button,[role="button"]')].find(element => /^(显示侧边栏|show sidebar)$/i.test(String(element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent || '').trim()));
+      if (!toggle) return false;
+      resumeSidebarExpanded = true; toggle.click(); return true;
     }
 
     function serializeTab(tab) {
@@ -121,8 +157,29 @@
       return { schema, parent, tabs: serialized, activeKey: activeTab?.key || null, open: Boolean(activeTab && open) };
     }
 
+    function reportRecent(scope) {
+      const recent = recentOf(scope?.value); if (!recent) return;
+      const key = `${parentKey(recent)}\0${recent.pathname}\0${recent.search}`;
+      if (key === lastRecentKey) return;
+      lastRecentKey = key; Promise.resolve(options.onParentChange?.(recent)).catch(report);
+    }
+
+    async function restoreRecent(scope) {
+      if (resumeFinished || parentOf(scope?.value) || !options.recentConversation) return false;
+      if (!resumeDeadline) resumeDeadline = Date.now() + 15000;
+      const row = findRecentRow(options.recentConversation.conversationId);
+      if (!row) {
+        expandMobileSidebarForResume();
+        if (Date.now() < resumeDeadline) setTimeout(scheduleBind, 120);
+        else resumeFinished = true;
+        return false;
+      }
+      resumeFinished = true; row.click(); status.resumed = true; scheduleBind(); return true;
+    }
+
     function publish(scope, tabs, active, open, initial = false) {
       if (stopped || applying || current?.scope !== scope) return;
+      reportRecent(scope);
       const state = snapshot(scope, tabs, active, open); if (!state) return;
       const hash = JSON.stringify(state); status.tabs = state.tabs.length; status.parent = state.parent;
       if (hash === lastHash) return;
@@ -174,12 +231,15 @@
       if (stopped) return;
       if (!officialUiReady()) return;
       try {
-        const rt = await loadRuntime(), scope = findScope(rt.routeToken);
+        const rt = await loadRuntime(), scope = findScope(rt.routeToken, true);
         const key = scope ? parentKey(parentOf(scope.value)) : '';
-        if (!scope || current?.node === scope.node && current.key === key) return;
+        if (!scope) return;
+        if (current?.node === scope.node && current.key === key) { await restoreRecent(scope); return; }
         unsubscribe?.(); unsubscribe = null;
         current = { scope, node: scope.node, key };
         status.bound = true; status.parent = parentOf(scope.value);
+        if (await restoreRecent(scope)) return;
+        reportRecent(scope);
         const queued = pending.get(current.key);
         if (queued) { pending.delete(current.key); await applyNow(queued, scope, rt); }
         observe(scope, rt); initialBound = true;
@@ -197,7 +257,7 @@
     const interval = setInterval(() => {
       if (stopped) return;
       if (!runtime || !current?.node || !initialBound) { scheduleBind(); return; }
-      const scope = findScope(runtime.routeToken), key = scope ? parentKey(parentOf(scope.value)) : '';
+      const scope = findScope(runtime.routeToken, true), key = scope ? parentKey(parentOf(scope.value)) : '';
       if (!scope || scope.node !== current.node || key !== current.key) scheduleBind();
     }, 1500);
 

@@ -17,6 +17,7 @@ import { upgradeSocket } from './websocket.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
+import { normalizeRecentConversation } from './recent-conversation.mjs';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const clientPattern = /^[a-f0-9-]{36}$/;
@@ -56,11 +57,15 @@ export async function startGateway(options = {}) {
   let archive = new AsarReader(app.asarPath);
   const dataRoot = options.dataRoot || DATA_ROOT;
   const metadataFile = options.metadataFile || path.join(dataRoot, 'gateway.json');
+  const recentConversationFile = options.recentConversationFile || path.join(dataRoot, 'recent-conversation.json');
   const auth = new Auth(options.settingsFile || path.join(dataRoot, 'settings.json'));
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
   const sideChatStates = new Map();
+  let recentConversation = null, recentConversationWrite = Promise.resolve();
+  try { recentConversation = normalizeRecentConversation(JSON.parse(fs.readFileSync(recentConversationFile, 'utf8'))); }
+  catch { /* Missing or invalid state falls back to the official new-chat page. */ }
   const port = options.port ?? 4237;
   let lan = Boolean((options.lan ?? auth.settings.network?.lan) && auth.settings.password);
   const listenHost = lan ? '::' : '127.0.0.1';
@@ -117,6 +122,16 @@ export async function startGateway(options = {}) {
     const key = sideChatStateKey(state);
     sideChatStates.delete(key); sideChatStates.set(key, state);
     while (sideChatStates.size > 64) sideChatStates.delete(sideChatStates.keys().next().value);
+  }
+  function rememberRecentConversation(value) {
+    const normalized = { ...normalizeRecentConversation(value), updatedAt: new Date().toISOString() };
+    recentConversation = normalized;
+    const data = JSON.stringify(normalized);
+    recentConversationWrite = recentConversationWrite.catch(() => {}).then(async () => {
+      await fs.promises.mkdir(path.dirname(recentConversationFile), { recursive: true });
+      await fs.promises.writeFile(recentConversationFile, data);
+    });
+    return recentConversationWrite.then(() => normalized);
   }
   function pushSideChatStates(client) {
     for (const state of sideChatStates.values()) push(client, { type: 'side-chat-state', state });
@@ -196,6 +211,11 @@ export async function startGateway(options = {}) {
     } finally { client.pending--; client.pendingBytes -= bytes; }
   }
   bridge.on('event', message => {
+    if (message.type === 'recent-conversation') {
+      try { void rememberRecentConversation(message.conversation).catch(error => bridge.log('error', `最近会话保存失败：${error.message}`)); }
+      catch (error) { bridge.log('error', `最近会话状态无效：${error.message}`); }
+      return;
+    }
     if (message.type === 'side-chat-state') {
       try {
         const state = normalizeSideChatState(message.state); rememberSideChatState(state);
@@ -405,6 +425,11 @@ export async function startGateway(options = {}) {
           ...(value.encoding !== 'identity' ? { 'Content-Encoding': value.encoding } : {}) });
         return res.end(value.data);
       }
+      if (url.pathname === '/api/recent-conversation' && req.method === 'POST') {
+        const body = await readJson(req); requireClient(body.clientId, session);
+        const value = await rememberRecentConversation(body.conversation);
+        return json(res, { ok: true, conversation: value });
+      }
       if (url.pathname === '/api/client-close' && req.method === 'POST') {
         const body = await readJson(req); requireClient(body.clientId, session);
         dispose(body.clientId); return json(res, { ok: true });
@@ -438,7 +463,7 @@ export async function startGateway(options = {}) {
           const id = crypto.randomUUID();
           const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
           const snapshot = await bridge.request('bootstrap');
-          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version }).replaceAll('<', '\\u003c');
+          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           html = html.replace('<head>', `<head><base href="/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
@@ -559,6 +584,7 @@ export async function startGateway(options = {}) {
     clearInterval(heartbeat); clearInterval(reconnect);
     for (const id of [...clients.keys()]) dispose(id);
     await bridge.stop();
+    await recentConversationWrite.catch(() => {});
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     if (proxyServer.listening) { proxyServer.closeAllConnections(); await new Promise(resolve => proxyServer.close(resolve)); }
     archive.close();

@@ -9,11 +9,12 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 test('side chat adapter opens a temporary conversation with official tab APIs and publishes later local closure', async () => {
   const routeToken = {}, tabsSignal = {}, activeSignal = {}, openSignal = {};
   let tabs = [], active = null, open = false;
+  let rowClicks = 0;
   const watchers = new Set();
   const notify = () => { for (const watcher of watchers) watcher({ get: signal => scope.get(signal) }); };
   const scope = {
     scope: routeToken, node: { token: routeToken },
-    value: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
+    value: { routeKind: 'new-thread-panel', pathname: '/new', search: '' },
     get(signal) { if (signal === tabsSignal) return tabs; if (signal === activeSignal) return active; if (signal === openSignal) return open; return null; },
     set() {},
     watch(fn) { watchers.add(fn); fn({ get: signal => this.get(signal) }); return () => watchers.delete(fn); },
@@ -42,8 +43,11 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
   fakeRequire.m = Object.fromEntries(Object.keys(modules).map(id => [id, () => {}]));
   globalThis.__fakeSideChatRequire = fakeRequire;
   const moduleUrl = `data:text/javascript,export const __webpack_require__=globalThis.__fakeSideChatRequire`;
-  const element = { __reactFiber$fixture: { memoizedState: { memoizedState: { current: scope }, next: null }, return: null },
-    getBoundingClientRect: () => ({ width: 800, height: 600 }), closest: () => null };
+  const rowProps = { conversationId: 'parent', dataAttributes: { 'data-app-action-sidebar-thread-id': 'local:parent' } };
+  const element = { __reactFiber$fixture: { memoizedState: { memoizedState: { current: scope }, next: null }, return: { memoizedProps: rowProps, return: null } },
+    getBoundingClientRect: () => ({ width: 800, height: 600 }), closest: () => null,
+    click() { rowClicks++; scope.value = { routeKind: 'local-thread', conversationId: 'parent', routeConversationId: 'parent', clientThreadId: 'local:parent',
+      hostId: null, pathname: '/local/parent', routeTemplate: '/local/:conversationId', search: '' }; mutationCallback?.(); } };
   const previous = { document: globalThis.document, MutationObserver: globalThis.MutationObserver };
   let startupVisible = true, mutationCallback;
   globalThis.document = {
@@ -55,7 +59,10 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
   try {
     await import(`${pathToFileURL(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js')).href}?test=${Date.now()}`);
     const sent = [];
-    const adapter = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: state => sent.push(state) });
+    const recent = [];
+    const adapter = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: state => sent.push(state),
+      recentConversation: { routeKind: 'local-thread', conversationId: 'parent', hostId: null, pathname: '/local/parent', search: '' },
+      onParentChange: value => recent.push(value) });
     const state = { schema: 1, parent: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
       tabs: [{ type: 'side-conversation', key: 'local:local:child', tabId: 'sidechat:child', title: 'Temporary', tabKind: 'sidechat:client-child', durableRoute: null,
         content: { kind: 'side-conversation', clientThreadId: 'client-child', conversationId: 'child', hostId: 'local', persistent: false, durable: null, target: 'right' } }],
@@ -63,9 +70,16 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     assert.equal(await adapter.apply(state), false);
     await wait(120);
     assert.equal(requireCalls, 0, 'official modules must stay untouched while the startup loader is visible');
+    assert.equal(rowClicks, 0);
     assert.equal(tabs.length, 0);
     startupVisible = false; mutationCallback();
-    await wait(150);
+    await wait(260);
+    assert.equal(rowClicks, 1);
+    assert.equal(scope.value.conversationId, 'parent');
+    assert.equal(scope.value.clientThreadId, 'local:parent');
+    assert.equal(scope.value.routeConversationId, 'parent');
+    assert.equal(scope.value.routeTemplate, '/local/:conversationId');
+    assert.equal(recent.at(-1).conversationId, 'parent');
     assert.equal(tabs.length, 1);
     assert.equal(tabs[0].props.content.persistent, false);
     assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);

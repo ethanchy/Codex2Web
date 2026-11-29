@@ -416,8 +416,10 @@
   window.codexWindowType = 'electron';
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
   sideChatSync = globalThis.__codex2webInstallSideChatSync?.({
-    source: 'browser', emitInitial: false,
+    source: 'browser', emitInitial: false, recentConversation: cfg.recentConversation,
     send: state => request({ operation: 'side-chat-state', state }),
+    onParentChange: conversation => fetch('/api/recent-conversation', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },
+      body: JSON.stringify({ clientId: cfg.clientId, conversation }) }).then(async response => { if (!response.ok) throw new Error((await response.json()).error || '最近会话保存失败'); }),
     report: message => { metrics.sideChatError = String(message); },
   }) || null;
   if (sideChatSync) {
