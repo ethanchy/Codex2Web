@@ -146,8 +146,11 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       startupLogo = icon.toString().replace('<svg ', '<svg class="startup-loader__base" hidden ');
     } finally { reader.close(); }
   }
+  const leb128 = value => { const bytes = []; do { let byte = value & 127; value >>>= 7; if (value) byte |= 128; bytes.push(byte); } while (value); return Buffer.from(bytes); };
+  const customPayload = Buffer.alloc(5001), fixtureWasm = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0]), leb128(customPayload.length), customPayload]);
+  const fixtureWasmScript = `const encoded=atob("${fixtureWasm.toString('base64')}"),bytes=new Uint8Array(encoded.length);for(let i=0;i<encoded.length;i++)bytes[i]=encoded.charCodeAt(i);new WebAssembly.Module(bytes);`;
   writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `<script src="/assets/test-root.js"></script>${startupLogo}</body>`),
-    'webview/assets/test.css': 'body{color:red}', 'webview/assets/test-root.js': 'window.rootAssetLoaded=true;' });
+    'webview/assets/test.css': 'body{color:red}', 'webview/assets/test-root.js': 'window.rootAssetLoaded=true;', 'webview/assets/async/416112.fixture.js': fixtureWasmScript });
   gateway = await startGateway({ port: 0, bridge, dataRoot: runtimeDir,
     networkInterfaces: () => ({ ethernet: [{ address: '192.168.1.20', internal: false }], vpn: [{ address: '100.86.0.2', internal: false }, { address: 'fd00::7', internal: false }], ipv6: Array.from({ length: 10 }, (_, i) => ({ address: `2408:8256:2682:3fd2:abcd:1234:5678:${i + 10}`, internal: false })) }),
     settingsFile: path.join(runtimeDir, 'settings.json'), metadataFile: path.join(runtimeDir, 'gateway.json'), app: { asarPath, version: 'fixture-1', fingerprint: 'fixture-hash' } });
@@ -294,6 +297,16 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
+  await t.test('legacy WebViews receive URL and asynchronous WASM compatibility', async () => {
+    const override = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{const NativeModule=WebAssembly.Module;function BlockedModule(value){const size=value?.byteLength??value?.length??0;if(size>4096)throw new RangeError('synchronous wasm compile blocked by fixture');return new NativeModule(value)}BlockedModule.prototype=NativeModule.prototype;Object.setPrototypeOf(BlockedModule,NativeModule);Object.defineProperty(WebAssembly,'Module',{value:BlockedModule,configurable:true,writable:true});Object.defineProperty(URL,'parse',{value:undefined,configurable:true,writable:true});Object.defineProperty(URL,'canParse',{value:undefined,configurable:true,writable:true})})()` });
+    try {
+      const previous = await client.evaluate('performance.timeOrigin');
+      await client.command('Page.reload');
+      await until(() => client.evaluate(`performance.timeOrigin!==${JSON.stringify(previous)}&&typeof window.probePort==='function'`));
+      assert.deepEqual(await client.evaluate(`(async()=>{const wasmCompat=await __C2W_WASM_COMPAT_READY__,response=await fetch('/api/compat/highlighter-wasm'),bytes=await response.arrayBuffer(),module=new WebAssembly.Module(bytes);return{absolute:URL.parse('https://example.test/a')?.href,relative:URL.parse('./b','https://example.test/a/')?.href,invalid:URL.parse('::::'),valid:URL.canParse('/c','https://example.test'),invalidCheck:URL.canParse('::::'),wasmCompat,wasmBytes:bytes.byteLength,wasmModule:module instanceof WebAssembly.Module}})()`),
+        { absolute: 'https://example.test/a', relative: 'https://example.test/a/b', invalid: null, valid: true, invalidCheck: false, wasmCompat: true, wasmBytes: fixtureWasm.length, wasmModule: true });
+    } finally { await client.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: override.identifier }); }
+  });
   await t.test('browser markdown diagnostics stay authenticated and in gateway memory', async () => {
     await client.evaluate(`console.error(new Error('fixture markdown failure'));document.body.insertAdjacentHTML('beforeend','<div id="fixture-markdown-failure">Markdown failed to render</div>')`);
     const diagnostics = await until(async () => {

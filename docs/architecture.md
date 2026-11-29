@@ -111,6 +111,10 @@ WebSocket 升级同样检查 Host、Origin、会话、客户端归属和 CSRF；
 
 网页兼容诊断在 bridge 注入最早阶段保留定长的控制台错误、全局异常和未处理 Promise rejection；检测到官方 Markdown 错误边界后，把最近错误与布尔型浏览器能力通过已认证、带 CSRF 且绑定 clientId 的同源端点写入网关级定长内存环。服务端限制诊断条数、字符串长度和 capability 键，不持久化、不主动采集回答正文，并只向本机会话或该远端会话自身的 `/api/status` 返回。内存环不会随浏览器 client 的短时断开而删除，但会在网关重启时清空。
 
+兼容层在官方脚本执行前补齐 `URL.parse()` 与 `URL.canParse()`：前者使用 `new URL()` 并在无效输入时返回 `null`，后者返回布尔值。App 26.1120 的 Markdown 文件 mention 会直接调用 `URL.parse()`，而 Android WebView Chromium 114 尚未实现该静态方法；只在缺失时定义，不覆盖新浏览器原生实现。
+
+同一旧 WebView 禁止主线程通过 `new WebAssembly.Module()` 同步编译超过 4 KiB 的模块。网关从官方 `416112.*.js` 只读提取内嵌语法高亮 WASM，校验 magic 与大小后通过认证 GET 端点提供；兼容层在页面启动时用 `WebAssembly.compile()` 异步预编译，并只对字节完全一致的构造请求返回预编译模块。预编译期间点击工作区文件会短暂等待并自动重放；新浏览器或其他 WASM 模块仍使用原生构造器。官方 ASAR 和磁盘资源不修改。
+
 侧边聊天不是 Electron preload 事件，而是每个 renderer 内独立的官方 `ThreadPanel` RouteScope 状态。`side-chat-sync.js` 从可见 React 树取得当前 RouteScope，使用官方 tab controller 观察并恢复 `side-conversation` 与 `work-side-conversation`。桌面 agent 和网页分别把白名单描述符交给网关；网关按父会话保留最多 64 份内存状态并广播给其他已认证客户端。状态包含会话标识、标题、临时／持久属性及 durable route，不包含消息正文，也不写入磁盘。
 
 浏览器提交的侧聊状态经过深度、节点数、数组、字符串、对象键和总字节限制后才允许驱动桌面 renderer。接收端只在当前 RouteScope 与父会话键完全一致时应用；否则排队到对应会话出现。官方模块或 React 结构不兼容时适配器保持停用，不影响基础 bridge。

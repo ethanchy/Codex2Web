@@ -94,6 +94,7 @@ export async function startGateway(options = {}) {
   } catch (error) { proxyError = `外部代理配置未启用：${error.message}`; }
   let stopping = false;
   const assets = new ResourceCache();
+  let compatibilityWasm = { fingerprint: null, data: Buffer.alloc(0) };
   const inventory = new StorageInventory({ dataRoot, webRoot: path.join(PROJECT_ROOT, 'web'), settingsFile: auth.file, metadataFile, archive: () => archive, cache: assets });
   let cacheVersion = '1', warmGeneration = 0;
   try {
@@ -103,6 +104,24 @@ export async function startGateway(options = {}) {
   let gatewayMetadata, cacheClearing = false;
 
   function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); }
+  function highlighterWasm() {
+    if (compatibilityWasm.fingerprint === app.fingerprint) return compatibilityWasm.data;
+    let data = Buffer.alloc(0);
+    const entry = archive.list('webview/assets/async/').find(file => /\/416112\.[a-z0-9_-]+\.js$/i.test(file));
+    if (entry) {
+      const source = archive.read(entry).toString('utf8'), marker = source.indexOf('new WebAssembly.Module');
+      if (marker >= 0) {
+        const prefix = source.slice(Math.max(0, marker - 2_000_000), marker);
+        const matches = [...prefix.matchAll(/atob\("([A-Za-z0-9+/=]{4096,})"\)/g)];
+        const encoded = matches.at(-1)?.[1];
+        if (encoded) {
+          const candidate = Buffer.from(encoded, 'base64');
+          if (candidate.length > 4096 && candidate.subarray(0, 4).equals(Buffer.from([0, 97, 115, 109]))) data = candidate;
+        }
+      }
+    }
+    compatibilityWasm = { fingerprint: app.fingerprint, data }; return data;
+  }
   function push(client, message) {
     if (client.socket) { client.socket.send(message); return; }
     if (!client.response || client.response.destroyed) return;
@@ -274,6 +293,11 @@ export async function startGateway(options = {}) {
       }
       if (!session) return json(res, { error: '请先连接本设备' }, 401);
       if (req.method !== 'GET' && req.headers['x-c2w-csrf'] !== session.csrf) return json(res, { error: '访问授权已失效，请刷新页面。' }, 403);
+      if (url.pathname === '/api/compat/highlighter-wasm' && req.method === 'GET') {
+        const data = highlighterWasm();
+        if (!data.length) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+        res.writeHead(200, { 'Content-Type': mime['.wasm'], 'Cache-Control': 'no-store', 'Content-Length': data.length }); return res.end(data);
+      }
       if (url.pathname.startsWith('/assets/') && req.method === 'GET') {
         const relative = decodeURIComponent(url.pathname.slice(1));
         if (relative.includes('\\') || relative.split('/').some(part => !part || part === '..' || part === '.')) return json(res, { error: 'Unsafe resource path' }, 403);

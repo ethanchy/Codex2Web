@@ -23,7 +23,8 @@
       documentZoom: getComputedStyle(document.documentElement).zoom || '', bodyZoom: document.body ? getComputedStyle(document.body).zoom || '' : '',
       replaceAll: typeof String.prototype.replaceAll === 'function', arrayAt: typeof Array.prototype.at === 'function',
       flatMap: typeof Array.prototype.flatMap === 'function', structuredClone: typeof globalThis.structuredClone === 'function',
-      compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function', cssAnchor,
+      compressionStream: typeof globalThis.CompressionStream === 'function', moveBefore: typeof Element.prototype.moveBefore === 'function',
+      urlParse: typeof URL.parse === 'function', urlCanParse: typeof URL.canParse === 'function', cssAnchor,
       ...extra,
     };
   };
@@ -59,6 +60,50 @@
     Object.defineProperty(prototype, 'moveBefore', { configurable: true, writable: true,
       value(node, before) { return this.insertBefore(node, before ?? null); } });
   }
+  // App 26.1120 uses the newer URL.parse()/URL.canParse() static APIs while
+  // Android WebView 114 is otherwise capable of running the official UI.
+  const needsLegacyWasmCompat = typeof URL.parse !== 'function';
+  if (typeof URL.parse !== 'function') Object.defineProperty(URL, 'parse', { configurable: true, writable: true,
+    value(input, base) { try { return base === undefined ? new URL(input) : new URL(input, base); } catch { return null; } } });
+  if (typeof URL.canParse !== 'function') Object.defineProperty(URL, 'canParse', { configurable: true, writable: true,
+    value(input, base) { try { base === undefined ? new URL(input) : new URL(input, base); return true; } catch { return false; } } });
+  let wasmCompatPending = needsLegacyWasmCompat, replayingFileReference = false;
+  const wasmCompatReady = (async () => {
+    if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') return false;
+    const response = await fetch('/api/compat/highlighter-wasm');
+    if (!response.ok || response.status === 204) return false;
+    const source = new Uint8Array(await response.arrayBuffer()), NativeModule = WebAssembly.Module;
+    try { new NativeModule(source); return false; } catch {}
+    const compiled = await WebAssembly.compile(source);
+    const sameSource = value => {
+      let bytes;
+      if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+      else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      else return false;
+      if (bytes.byteLength !== source.byteLength) return false;
+      for (let index = 0; index < bytes.byteLength; index++) if (bytes[index] !== source[index]) return false;
+      return true;
+    };
+    function CompatibleModule(value) {
+      if (!new.target) return Reflect.apply(NativeModule, this, [value]);
+      if (sameSource(value)) return compiled;
+      return Reflect.construct(NativeModule, [value], new.target === CompatibleModule ? NativeModule : new.target);
+    }
+    CompatibleModule.prototype = NativeModule.prototype; Object.setPrototypeOf(CompatibleModule, NativeModule);
+    Object.defineProperty(WebAssembly, 'Module', { configurable: true, writable: true, value: CompatibleModule });
+    return true;
+  })().catch(error => { rememberBrowserError('wasm-compat-error', [error]); return false; }).finally(() => { wasmCompatPending = false; });
+  Object.defineProperty(globalThis, '__C2W_WASM_COMPAT_READY__', { value: wasmCompatReady });
+  document.addEventListener('click', event => {
+    if (!wasmCompatPending || replayingFileReference || event.button !== 0) return;
+    const reference = event.target?.closest?.('[data-file-reference]');
+    if (!reference) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    void wasmCompatReady.finally(() => {
+      if (!reference.isConnected) return;
+      replayingFileReference = true; try { reference.click(); } finally { replayingFileReference = false; }
+    });
+  }, true);
   const NativeSocket = window.WebSocket;
   const listeners = new Map();
   const ports = new Map();
