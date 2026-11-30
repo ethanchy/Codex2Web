@@ -111,7 +111,10 @@
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
   let socket, events, socketTimer, reconnectTimer, reconnectAttempt = 0, incoming = Promise.resolve(), requestId = 0, sideChatSync;
   const queuedSideChatStates = [];
-  let outgoingBytes = 0;
+  // Both queued requests and sent requests awaiting a result have a replayable
+  // payload. They share the same memory budget until their promises settle.
+  let outgoingBytes = 0, highestSentId = 0, confirmedAcceptedId = 0;
+  metrics.requeuedUnaccepted = 0;
   const socketQueue = [];
   const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
   let sending = false, drainTimer, socketFailure;
@@ -151,7 +154,7 @@
     for (const item of [...pending.values(), ...socketQueue.splice(0), ...connectionWaiters]) {
       clearTimeout(item.timer); item.reject(error);
     }
-    pending.clear(); connectionWaiters.clear(); queueMetrics();
+    pending.clear(); connectionWaiters.clear(); outgoingBytes = 0; queueMetrics();
     showNotice(error.message);
     reloadWhenVisible();
   }
@@ -165,12 +168,26 @@
   }
   function markConnected(message) {
     const resumed = message.resumed;
-    if (message.resumeKey) resumeKey = message.resumeKey;
     if (message.reload || message.through !== lastDelivery) return requireRebuild('history-gap');
-    // All replies through the handshake cursor have already been dispatched.
-    // Accepted requests still running on the gateway keep their original
-    // promise. Never transmit a previously sent request for a second time.
-    if (resumed && [...pending.keys()].some(id => id > message.accepted)) return requireRebuild('unaccepted-request');
+    if (highestSentId || (resumed && resumeKey)) {
+      const accepted = message.accepted;
+      if (!resumed || !resumeKey || message.resumeKey !== resumeKey || !Number.isSafeInteger(accepted) ||
+          accepted < confirmedAcceptedId || accepted > highestSentId) return requireRebuild('request-state-mismatch');
+      confirmedAcceptedId = accepted;
+      // The previous peer is fenced before this watermark is issued. Only
+      // its never-accepted suffix belongs ahead of our not-yet-sent queue.
+      const missing = [];
+      for (const [id, item] of pending) {
+        if (id <= accepted) continue;
+        clearTimeout(item.timer);
+        pending.delete(id);
+        missing.push(item);
+      }
+      socketQueue.unshift(...missing);
+      metrics.requeuedUnaccepted += missing.length;
+      queueMetrics();
+    }
+    if (message.resumeKey) resumeKey = message.resumeKey;
     if (resumed) metrics.reconnects++;
     connected = true; firstConnection = false; socketFailure = '';
     reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
@@ -244,19 +261,22 @@
         try {
           if (socket.readyState !== NativeSocket.OPEN) throw new Error('实时连接已断开，请重新连接。');
           metrics.lastQueueMs = performance.now() - item.queued;
-          const text = JSON.stringify({ ...item.body, id: item.id, queuedMs: metrics.lastQueueMs });
-          let payload = text;
-          if (item.bytes >= 8192 && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
-            const zipped = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
-            if (zipped.byteLength < item.bytes) payload = zipped;
+          if (item.payload === null) {
+            const text = JSON.stringify({ ...item.body, id: item.id, queuedMs: metrics.lastQueueMs });
+            item.payload = text;
+            item.body = null;
+            if (item.bytes >= 8192 && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
+              const zipped = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+              if (zipped.byteLength < item.bytes) item.payload = zipped;
+            }
           }
           if (pageClosed || !connected || transport !== socket || transport.readyState !== NativeSocket.OPEN) return;
-          socketQueue.shift(); outgoingBytes -= item.bytes;
+          socketQueue.shift();
           clearTimeout(item.timer);
           item.started = performance.now();
           pending.set(item.id, item); queueMetrics(); armResultTimeout(item);
-          item.body = null;
-          socket.send(payload);
+          highestSentId = Math.max(highestSentId, item.id);
+          transport.send(item.payload);
         } catch (error) {
           if (transport.readyState === NativeSocket.OPEN && !pending.has(item.id)) requireRebuild('dispatch-failed');
           transport.close(); break;
@@ -266,13 +286,13 @@
   }
   function enqueueSocket(body, queued) {
     if (socketFailure || socket?.readyState !== NativeSocket.OPEN) return Promise.reject(transportError(socketFailure || '实时连接已断开，请重新连接。'));
-    const bytes = new Blob([JSON.stringify(body)]).size;
-    if (socketQueue.length >= maxQueue || outgoingBytes + bytes > maxBytes) {
+    const bytes = new Blob([JSON.stringify(body)]).size + 64; // room for id and queuedMs on the wire
+    if (socketQueue.length + pending.size >= maxQueue || outgoingBytes + bytes > maxBytes) {
       failSocket('发送数据积压，请检查网络后重新连接。'); socket.close();
       return Promise.reject(new Error(socketFailure));
     }
     return new Promise((resolve, reject) => {
-      const item = { id: ++requestId, body, bytes, queued, resolve, reject };
+      const item = { id: ++requestId, body, payload: null, bytes, queued, resolve, reject };
       armQueueTimeout(item);
       socketQueue.push(item); outgoingBytes += bytes; queueMetrics(); scheduleSocket();
     });
@@ -387,6 +407,8 @@
   function dispatchDelivery(message) {
     if (message.type === 'result') {
       const item = pending.get(message.id); if (!item) return;
+      confirmedAcceptedId = Math.max(confirmedAcceptedId, item.id);
+      outgoingBytes -= item.bytes;
       pending.delete(message.id); clearTimeout(item.timer); metrics.lastRttMs = performance.now() - item.started; queueMetrics();
       scheduleSocket();
       if (message.error) { showNotice(message.error, true); item.reject(new Error(message.error)); }

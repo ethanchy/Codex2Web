@@ -137,7 +137,7 @@ export async function startGateway(options = {}) {
     client.metrics.lastRecovery = resumed ? (complete ? 'replayed' : 'history-gap') : 'initial';
     if (!resumed) {
       const cause = url.searchParams.get('load');
-      if (['browser-discard', 'navigate', 'reload', 'back_forward', 'history-gap', 'app-reset', 'client-expired', 'unaccepted-request', 'dispatch-failed', 'queue-timeout', 'http-uncertain'].includes(cause)) client.metrics.loadCause = cause;
+      if (['browser-discard', 'navigate', 'reload', 'back_forward', 'history-gap', 'app-reset', 'client-expired', 'unaccepted-request', 'request-state-mismatch', 'dispatch-failed', 'queue-timeout', 'http-uncertain'].includes(cause)) client.metrics.loadCause = cause;
     } else if (complete) client.metrics.replayed = client.history.latest - cursor;
     deliver(client, { type: 'connected', resumed, reload: !complete,
       through: client.history.latest, accepted: client.lastRequestId || 0,

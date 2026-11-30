@@ -593,18 +593,54 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     await until(() => client.evaluate('recoveryEvents.some(e=>e.chunk===3)'));
     assert.deepEqual(await client.evaluate('recoveryEvents.filter(e=>e.chunk).map(e=>e.chunk)'), [1,2,3]);
   });
-  const reloadOrigin = await client.evaluate('performance.timeOrigin');
-  await until(() => client.evaluate('window.__C2W_METRICS__.pending===0 && window.__C2W_METRICS__.queued===0'));
-  dropUpstream = true;
-  await client.evaluate("void (window.pendingDrop=electronBridge.sendMessageFromView({type:'unaccepted-probe'}).catch(error=>error.message))");
-  await until(() => droppedFrames > 0);
-  for (const socket of [...proxySockets]) socket.destroy();
-  dropUpstream = false;
-  await until(() => client.evaluate(`performance.timeOrigin!==${JSON.stringify(reloadOrigin)}&&typeof window.probeBurst==='function'&&window.__C2W_METRICS__?.transport==='websocket'`));
-  const rebuilt = await client.evaluate('window.probeBurst(20)');
-  assert.deepEqual(rebuilt.values, pipelined.values, 'a disconnect with uncertain operations reloads and rebuilds native ports automatically');
-  assert.equal(await client.evaluate('window.__C2W_METRICS__.loadCause'), 'unaccepted-request');
-  assert.equal(await bridge.client.evaluate("received.filter(v=>v.type==='unaccepted-probe').length"), 0);
+  await t.test('resume the unaccepted suffix in order and execute it once on the original page', async () => {
+    await until(() => client.evaluate('__C2W_METRICS__.pending===0 && __C2W_METRICS__.queued===0'));
+    const owner = await client.evaluate('__C2W_CONFIG__.clientId');
+    await client.evaluate("const draft=document.createElement('textarea'); draft.id='lock-draft'; draft.value='draft before lock'; document.body.append(draft)");
+    await bridge.client.evaluate('window.finishRecoveryCall=null');
+    await client.evaluate("void (window.acceptedReply=electronBridge.sendMessageFromView({type:'hold-until-reconnect',batch:'resume-order'}))");
+    await until(() => bridge.client.evaluate('Boolean(window.finishRecoveryCall)'));
+    dropUpstream = true;
+    try {
+      await client.evaluate(`void (window.missingReplies=Promise.all(Array.from({length:70},(_,sequence)=>
+        electronBridge.sendMessageFromView({type:'flow-probe',batch:'resume-order',sequence,text:sequence===2?'x'.repeat(12000):''}))))`);
+      await until(async () => droppedFrames > 0 && await client.evaluate('__C2W_METRICS__.pending===64 && __C2W_METRICS__.queued===7'));
+      assert.equal(await bridge.client.evaluate("received.filter(v=>v.batch==='resume-order').length"), 1);
+      await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))");
+      await client.command('Page.setWebLifecycleState', {state:'frozen'});
+      for (const socket of [...proxySockets]) socket.destroy();
+    } finally {
+      dropUpstream = false;
+      await client.command('Page.setWebLifecycleState', {state:'active'});
+      await client.command('Page.bringToFront');
+      await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))");
+    }
+    const ordered = Array.from({length:70}, (_, i) => i);
+    assert.deepEqual(await client.evaluate('window.missingReplies'), ordered);
+    await bridge.client.evaluate('window.finishRecoveryCall()');
+    assert.equal(await client.evaluate('window.acceptedReply'), 'original reply');
+    assert.deepEqual(await bridge.client.evaluate("received.filter(v=>v.batch==='resume-order').map(v=>v.sequence??-1)"), [-1,...ordered]);
+    assert.equal(await bridge.client.evaluate("received.find(v=>v.batch==='resume-order' && v.sequence===2).text.length"), 12000);
+    assert.equal(await client.evaluate('performance.timeOrigin'), resumeOrigin);
+    assert.equal(await client.evaluate('__C2W_CONFIG__.clientId'), owner);
+    assert.equal(await client.evaluate("document.querySelector('#lock-draft').value"), 'draft before lock');
+    assert.equal(await client.evaluate('__C2W_METRICS__.requeuedUnaccepted'), 63);
+    await client.evaluate('window.streamingPort.postMessage({chunk:4})');
+    await until(() => client.evaluate('recoveryEvents.some(e=>e.chunk===4)'));
+  });
+  await t.test('a real gap in downstream history still rebuilds the workspace', async () => {
+    const owner = await client.evaluate('__C2W_CONFIG__.clientId');
+    await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))");
+    for (const socket of [...proxySockets]) socket.destroy();
+    await wait(150);
+    bridge.emit('event', {type:'event', clientId:owner, channel:'fixture-history', args:['x'.repeat(4*1024*1024)]});
+    await dashboardClient.command('Page.bringToFront');
+    await client.command('Page.bringToFront');
+    await client.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))");
+    await until(() => client.evaluate(`performance.timeOrigin!==${JSON.stringify(resumeOrigin)} && window.__C2W_METRICS__?.transport==='websocket'`));
+    assert.equal(await client.evaluate('window.__C2W_METRICS__.loadCause'), 'history-gap');
+    assert.deepEqual((await client.evaluate('window.probeBurst(20)')).values, pipelined.values);
+  });
   const fallbackScript = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: 'window.WebSocket=undefined' });
   await client.command('Page.navigate', { url: `${remoteAddress}/codex/index.html` });
   await until(() => client.evaluate('typeof window.probeBurst==="function"&&window.__C2W_METRICS__?.transport==="http"'));
