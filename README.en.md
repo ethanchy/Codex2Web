@@ -99,7 +99,7 @@ At viewport widths up to 700px, the official **Hide sidebar** button collapses b
 
 ### Mobile background recovery
 
-After a disconnect the gateway retains the page’s native ports for ten minutes. On return, the same page catches up from its last processed message, including streamed replies and results of WebSocket requests already accepted by the gateway. This preserves drafts and scroll position. The workspace starts fresh if the browser discards the document, the client expires, the delivery history has a gap, or a transmitted request never reached the gateway. The launch center reports the page load reason and number of messages recovered.
+After a disconnect the gateway retains the page’s native ports for ten minutes. The page catches up on streamed replies and results for WebSocket requests the gateway accepted. Requests the gateway confirms it never received are submitted in order with their original IDs. This preserves drafts and scroll position. The workspace starts fresh if the browser discards the document, the client expires, or the records needed for recovery are incomplete. The launch center reports the page load reason and number of messages recovered.
 
 ### Touch input focus
 
