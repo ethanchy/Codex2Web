@@ -22,7 +22,7 @@ window.received=[];window.liveCounter=42;window.workerListeners=new Map;
 window.electronBridge={
 isNewFeatureEnabled:()=>false,getLiveCounter:()=>liveCounter,getPlatform:()=>'win32',
 getSentryInitOptions:()=>({appVersion:'fixture-1'}),getBuildFlavor:()=>'prod',getSystemThemeVariant:()=>'light',getAppSessionId:()=>'fixture-session',getInitialSidebarBootstrap:()=>null,getSharedObjectSnapshotValue:key=>key==='theme'?'light':undefined,
-sendMessageFromView:async value=>{received.push(value);if(value.type==='hold-until-reconnect')return new Promise(resolve=>window.finishRecoveryCall=()=>resolve('original reply'));if(value.type==='flow-probe')return value.sequence;window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
+sendMessageFromView:async value=>{received.push(value);if(value.type==='hold-until-reconnect')return new Promise(resolve=>window.finishRecoveryCall=()=>resolve('original reply'));if(value.type==='flow-probe'){if(value.batch==='manager-priority')await new Promise(resolve=>setTimeout(resolve,500));return value.sequence;}window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
 sendWorkerMessageFromView:async(workerId,value)=>{queueMicrotask(()=>{for(const fn of workerListeners.get(workerId)||[])fn({workerId,echo:value});});return true;},
 subscribeToWorkerMessages:(workerId,fn)=>{let set=workerListeners.get(workerId);if(!set)workerListeners.set(workerId,set=new Set);set.add(fn);return()=>{set.delete(fn);if(!set.size)workerListeners.delete(workerId);};},
 connectGitWorker:async requestId=>{const {port1,port2}=new MessageChannel();port2.onmessage=e=>port2.postMessage(e.data);port2.start();window.postMessage({type:'codex_desktop:git-worker-port',requestId},location.origin,[port1]);return true;}
@@ -60,7 +60,7 @@ const timer=setTimeout(()=>reject(Error('burst timeout: '+document.querySelector
 port2.onmessage=e=>{if(e.data?.type==='host-ready'){started=performance.now();for(let i=0;i<count;i++)port2.postMessage({sequence:i});return;}values.push(e.data.sequence);if(values.length===count){clearTimeout(timer);port2.close();resolve({values,elapsed:performance.now()-started});}};
 port2.start();window.postMessage({type:'connect-app-host',port:port1},location.origin,[port1]);
 });
-window.probeCalls=count=>Promise.all(Array.from({length:count},(_,sequence)=>electronBridge.sendMessageFromView({type:'flow-probe',sequence})));
+window.probeCalls=(count,batch)=>Promise.all(Array.from({length:count},(_,sequence)=>electronBridge.sendMessageFromView({type:'flow-probe',sequence,batch})));
 window.probeLargeEvent=size=>new Promise(async(resolve,reject)=>{
 const timer=setTimeout(()=>reject(Error('large event timeout')),10000);
 const listener=e=>{if(e.data?.type==='echo'&&e.data.text?.length===size){clearTimeout(timer);removeEventListener('message',listener);resolve(size);}};
@@ -473,6 +473,15 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.deepEqual(startupBurst.values, Array.from({ length: 1200 }, (_, i) => i));
   const calls = await client.evaluate('window.probeCalls(1200)');
   assert.deepEqual(calls, Array.from({ length: 1200 }, (_, i) => i));
+  await bridge.client.evaluate('window.received=[]');
+  await client.evaluate("void (window.managerPriorityFlood=window.probeCalls(300,'manager-priority'))");
+  await wait(100);
+  const managerPressure = await client.evaluate('({pending:window.__C2W_METRICS__.pending,queued:window.__C2W_METRICS__.queued})');
+  assert.ok(managerPressure.pending >= 32 && managerPressure.queued > 25, `manager priority fixture did not create pressure: ${JSON.stringify(managerPressure)}`);
+  assert.deepEqual(await client.evaluate('window.probeAppServerManager()'), { ready: true, echo: true });
+  const callsBeforeManager = await bridge.client.evaluate("window.received.filter(value=>value.type==='flow-probe').length");
+  assert.ok(callsBeforeManager < 300, `manager traffic waited behind ${callsBeforeManager} startup calls`);
+  assert.deepEqual(await client.evaluate('window.managerPriorityFlood'), Array.from({ length: 300 }, (_, i) => i));
   const lateDelivery = await client.evaluate('window.probeSerialHttp(2,50)');
   assert.deepEqual(lateDelivery.values, [0,1], 'an HTTP dispatch acknowledgement cannot end the test before delayed SSE delivery');
   assert.equal(await client.evaluate('window.__C2W_METRICS__.peakPending<=64&&window.__C2W_METRICS__.queued===0&&!document.querySelector("#codex2web-status")'), true, 'startup requests use flow control without a disconnect notice');

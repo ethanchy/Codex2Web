@@ -117,7 +117,7 @@
   metrics.requeuedUnaccepted = 0;
   const socketQueue = [];
   const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
-  let sending = false, drainTimer, socketFailure;
+  let sending = false, activeSocketItem, drainTimer, socketFailure;
   let socketEstablished = false, pageClosed = false, pageSuspended = false;
   const reconnectWindow = 10 * 60 * 1000;
   const transportError = message => Object.assign(new Error(message), { c2wTransportDisconnected: true });
@@ -258,10 +258,12 @@
     try {
       while (socketQueue.length && connected && !pageClosed && pending.size < maxPending && socket.bufferedAmount <= 4 * 1024 * 1024) {
         const transport = socket, item = socketQueue[0];
+        activeSocketItem = item;
         try {
           if (socket.readyState !== NativeSocket.OPEN) throw new Error('实时连接已断开，请重新连接。');
           metrics.lastQueueMs = performance.now() - item.queued;
           if (item.payload === null) {
+            if (item.id === null) item.id = ++requestId;
             const text = JSON.stringify({ ...item.body, id: item.id, queuedMs: metrics.lastQueueMs });
             item.payload = text;
             item.body = null;
@@ -280,11 +282,11 @@
         } catch (error) {
           if (transport.readyState === NativeSocket.OPEN && !pending.has(item.id)) requireRebuild('dispatch-failed');
           transport.close(); break;
-        }
+        } finally { activeSocketItem = null; }
       }
-    } finally { sending = false; scheduleSocket(); }
+    } finally { activeSocketItem = null; sending = false; scheduleSocket(); }
   }
-  function enqueueSocket(body, queued) {
+  function enqueueSocket(body, queued, priority = false) {
     if (socketFailure || socket?.readyState !== NativeSocket.OPEN) return Promise.reject(transportError(socketFailure || '实时连接已断开，请重新连接。'));
     const bytes = new Blob([JSON.stringify(body)]).size + 64; // room for id and queuedMs on the wire
     if (socketQueue.length + pending.size >= maxQueue || outgoingBytes + bytes > maxBytes) {
@@ -292,9 +294,25 @@
       return Promise.reject(new Error(socketFailure));
     }
     return new Promise((resolve, reject) => {
-      const item = { id: ++requestId, body, payload: null, bytes, queued, resolve, reject };
+      // IDs are assigned when an item actually reaches the wire. A manager
+      // item may move ahead of unsent normal work, while reconnect watermarks
+      // must still describe one contiguous send order.
+      const item = { id: null, body, payload: null, bytes, queued, priority, resolve, reject };
       armQueueTimeout(item);
-      socketQueue.push(item); outgoingBytes += bytes; queueMetrics(); scheduleSocket();
+      if (priority) {
+        // App-server manager traffic carries lazy workspace services such as
+        // the file tree. Keep its connect and port messages ordered with each
+        // other, but do not leave them behind hundreds of startup RPCs.
+        // Compression can yield while drainSocket owns the head item. Never
+        // insert in front of that in-flight queue slot.
+        let index = activeSocketItem === socketQueue[0] ? 1 : 0;
+        // A reconnect can put previously sent, unaccepted items back at the
+        // front with their original IDs. They must remain ahead of all new
+        // work so the accepted watermark stays contiguous.
+        while (index < socketQueue.length && (socketQueue[index].id !== null || socketQueue[index].priority)) index++;
+        socketQueue.splice(index, 0, item);
+      } else socketQueue.push(item);
+      outgoingBytes += bytes; queueMetrics(); scheduleSocket();
     });
   }
 
@@ -308,14 +326,14 @@
     };
     document.body ? render() : document.addEventListener('DOMContentLoaded', render, { once: true });
   }
-  async function request(body, waitForConnection = true) {
+  async function request(body, waitForConnection = true, priority = false) {
     const queued = performance.now();
     if (pageClosed) throw new Error('网页已关闭，操作未发送');
     if (waitForConnection && !connected) await waitUntilConnected();
     if (waitForConnection && !connected) throw new Error('连接已断开，未发送操作');
     metrics.lastQueueMs = performance.now() - queued; metrics.requests++;
     if (metrics.transport === 'websocket') {
-      return enqueueSocket(body, queued);
+      return enqueueSocket(body, queued, priority);
     }
     const started = performance.now();
     let payload = JSON.stringify({ ...body, clientId: cfg.clientId, queuedMs: metrics.lastQueueMs });
@@ -350,7 +368,7 @@
     if (xhr.status !== 200) throw new Error(result.error || `接口 ${method} 尚未就绪`);
     return decoder(result.result);
   }
-  function relay(port, id, nativeReady = Promise.resolve()) {
+  function relay(port, id, nativeReady = Promise.resolve(), priority = false) {
     const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
     const failed = error => {
@@ -371,7 +389,7 @@
           let bytes = 0;
           do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
           while (entry.batch.length && values.length < 64 && bytes < 256 * 1024);
-          const result = request({ operation: 'send-batch', portId: id, data: values });
+          const result = request({ operation: 'send-batch', portId: id, data: values }, true, priority);
           if (metrics.transport === 'websocket') void result.catch(failed);
           else await result;
         }
@@ -523,9 +541,11 @@
     const id = crypto.randomUUID();
     // Register before native startup messages arrive. HTTP waits for its connect
     // acknowledgement; WebSocket sends rely on the gateway's per-port order.
-    const nativeReady = event.data.type === 'connect-app-host' ? request({ operation: 'connect', portId: id }) :
-      request({ operation: 'connect-manager', portId: id, hostId: event.data.hostId, generation: event.data.generation });
-    relay(port, id, nativeReady);
+    const manager = event.data.type === 'codex_desktop:connect-app-server-manager';
+    const nativeReady = manager ?
+      request({ operation: 'connect-manager', portId: id, hostId: event.data.hostId, generation: event.data.generation }, true, true) :
+      request({ operation: 'connect', portId: id });
+    relay(port, id, nativeReady, manager);
     nativeReady.catch(error => { port.close(); ports.delete(id); showNotice(error.message, true); });
   });
 
