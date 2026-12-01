@@ -19,6 +19,7 @@ import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation } from './recent-conversation.mjs';
+import { fileTreeChunk, fileTreeVariant, fileTreeImportMap, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const clientPattern = /^[a-f0-9-]{36}$/;
@@ -336,7 +337,12 @@ export async function startGateway(options = {}) {
         const entry = `webview/${relative}`;
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
-        const value = await assets.get(`${app.fingerprint}:${entry}`, () => archive.readAsync(entry), encoding);
+        const treeVariant = relative === fileTreeChunk && url.searchParams.get('c2w') === fileTreeVariant;
+        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : '');
+        const value = await assets.get(key, async () => {
+          const bytes = await archive.readAsync(entry);
+          return treeVariant ? renderTreeWhileGitLoads(bytes) : bytes;
+        }, encoding);
         const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
       }
@@ -497,7 +503,9 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap');
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
-          html = html.replace('<head>', `<head><base href="/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
+          const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
+          const treeMap = archive.entry('webview/' + fileTreeChunk) ? fileTreeImportMap(base) : '';
+          html = html.replace('<head>', `<head><base href="${base}">${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const value = await pack(data, contentEncoding(req.headers['accept-encoding']));
           res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store', 'Content-Length': value.data.length,

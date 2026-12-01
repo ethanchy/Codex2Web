@@ -12,6 +12,7 @@ import { startGateway } from '../../src/server.mjs';
 import { PROJECT_ROOT } from '../../src/paths.mjs';
 import { AsarReader } from '../../src/asar.mjs';
 import { extractStartupIcon } from '../../src/icon.mjs';
+import { fileTreeChunk } from '../../src/workspace-file-tree.mjs';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 15000) { const end = Date.now() + timeout; while (Date.now() < end) { try { const result = await fn(); if (result) return result; } catch {} await wait(100); } throw new Error('Condition timed out'); }
@@ -22,7 +23,7 @@ window.received=[];window.liveCounter=42;window.workerListeners=new Map;
 window.electronBridge={
 isNewFeatureEnabled:()=>false,getLiveCounter:()=>liveCounter,getPlatform:()=>'win32',
 getSentryInitOptions:()=>({appVersion:'fixture-1'}),getBuildFlavor:()=>'prod',getSystemThemeVariant:()=>'light',getAppSessionId:()=>'fixture-session',getInitialSidebarBootstrap:()=>null,getSharedObjectSnapshotValue:key=>key==='theme'?'light':undefined,
-sendMessageFromView:async value=>{received.push(value);if(value.type==='hold-until-reconnect')return new Promise(resolve=>window.finishRecoveryCall=()=>resolve('original reply'));if(value.type==='flow-probe')return value.sequence;window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
+sendMessageFromView:async value=>{received.push(value);if(value.type==='hold-until-reconnect')return new Promise(resolve=>window.finishRecoveryCall=()=>resolve('original reply'));if(value.type==='flow-probe'){if(value.batch==='manager-priority')await new Promise(resolve=>setTimeout(resolve,500));return value.sequence;}window.dispatchEvent(new MessageEvent('message',{data:{type:'echo',text:value.text}}));},
 sendWorkerMessageFromView:async(workerId,value)=>{queueMicrotask(()=>{for(const fn of workerListeners.get(workerId)||[])fn({workerId,echo:value});});return true;},
 subscribeToWorkerMessages:(workerId,fn)=>{let set=workerListeners.get(workerId);if(!set)workerListeners.set(workerId,set=new Set);set.add(fn);return()=>{set.delete(fn);if(!set.size)workerListeners.delete(workerId);};},
 connectGitWorker:async requestId=>{const {port1,port2}=new MessageChannel();port2.onmessage=e=>port2.postMessage(e.data);port2.start();window.postMessage({type:'codex_desktop:git-worker-port',requestId},location.origin,[port1]);return true;}
@@ -60,7 +61,7 @@ const timer=setTimeout(()=>reject(Error('burst timeout: '+document.querySelector
 port2.onmessage=e=>{if(e.data?.type==='host-ready'){started=performance.now();for(let i=0;i<count;i++)port2.postMessage({sequence:i});return;}values.push(e.data.sequence);if(values.length===count){clearTimeout(timer);port2.close();resolve({values,elapsed:performance.now()-started});}};
 port2.start();window.postMessage({type:'connect-app-host',port:port1},location.origin,[port1]);
 });
-window.probeCalls=count=>Promise.all(Array.from({length:count},(_,sequence)=>electronBridge.sendMessageFromView({type:'flow-probe',sequence})));
+window.probeCalls=(count,batch)=>Promise.all(Array.from({length:count},(_,sequence)=>electronBridge.sendMessageFromView({type:'flow-probe',sequence,batch})));
 window.probeLargeEvent=size=>new Promise(async(resolve,reject)=>{
 const timer=setTimeout(()=>reject(Error('large event timeout')),10000);
 const listener=e=>{if(e.data?.type==='echo'&&e.data.text?.length===size){clearTimeout(timer);removeEventListener('message',listener);resolve(size);}};
@@ -150,6 +151,13 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const customPayload = Buffer.alloc(5001), fixtureWasm = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0]), leb128(customPayload.length), customPayload]);
   const fixtureWasmScript = `const encoded=atob("${fixtureWasm.toString('base64')}"),bytes=new Uint8Array(encoded.length);for(let i=0;i<encoded.length;i++)bytes[i]=encoded.charCodeAt(i);new WebAssembly.Module(bytes);`;
   writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `<script src="/assets/test-root.js"></script>${startupLogo}</body>`),
+    ['webview/' + fileTreeChunk]: `
+      const a={jsx:(component,props)=>component(props)},u={A:props=>props.rows};
+      export const views={WorkspaceFileTreeContent: function(e,X,Y,r,et){
+        if(r?.source!=="last-turn"&&(X?.isPending&&(X.isEnabled||X.isFetching)||null!=Y&&(void 0===r||et?.isPending)))return null;
+        return Y ? ['Changes',...e.rows] : (0,a.jsx)(u.A,{...e});
+      }};
+    `,
     'webview/assets/test.css': 'body{color:red}', 'webview/assets/test-root.js': 'window.rootAssetLoaded=true;', 'webview/assets/async/416112.fixture.js': fixtureWasmScript });
   gateway = await startGateway({ port: 0, bridge, dataRoot: runtimeDir, clientResumeMs: 2000,
     networkInterfaces: () => ({ ethernet: [{ address: '192.168.1.20', internal: false }], vpn: [{ address: '100.86.0.2', internal: false }, { address: 'fd00::7', internal: false }], ipv6: Array.from({ length: 10 }, (_, i) => ({ address: `2408:8256:2682:3fd2:abcd:1234:5678:${i + 10}`, internal: false })) }),
@@ -297,6 +305,21 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
+  await t.test('Files tab renders directory rows while Git is pending, then includes changes when ready', async () => {
+    const result = await client.evaluate(`(async () => {
+      const url = ${JSON.stringify('/' + fileTreeChunk)};
+      const original = await (await fetch(url)).text(); // Warm the immutable original before the import.
+      const { views } = await import(url);
+      const render = views.WorkspaceFileTreeContent;
+      const props = { rows: ['src/', 'README.md'] };
+      return { original: original.includes(')))return null;'),
+        rootPending: render(props, {isEnabled:true,isPending:true}),
+        comparisonPending: render(props, {}, {}, {}, {isPending:true}),
+        ready: render(props, {}, {}, {}, {isPending:false}) };
+    })()`);
+    assert.deepEqual(result, { original:true, rootPending:['src/', 'README.md'],
+      comparisonPending:['src/', 'README.md'], ready:['Changes', 'src/', 'README.md'] });
+  });
   await t.test('legacy WebViews receive URL and asynchronous WASM compatibility', async () => {
     const override = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{const NativeModule=WebAssembly.Module,NativeInstance=WebAssembly.Instance;function BlockedModule(value){const size=value?.byteLength??value?.length??0;if(size>4096)throw new RangeError('synchronous wasm compile blocked by fixture');return new NativeModule(value)}function BlockedInstance(){throw new RangeError('synchronous wasm instantiate blocked by fixture')}BlockedModule.prototype=NativeModule.prototype;BlockedInstance.prototype=NativeInstance.prototype;Object.setPrototypeOf(BlockedModule,NativeModule);Object.setPrototypeOf(BlockedInstance,NativeInstance);Object.defineProperty(WebAssembly,'Module',{value:BlockedModule,configurable:true,writable:true});Object.defineProperty(WebAssembly,'Instance',{value:BlockedInstance,configurable:true,writable:true});Object.defineProperty(URL,'parse',{value:undefined,configurable:true,writable:true});Object.defineProperty(URL,'canParse',{value:undefined,configurable:true,writable:true})})()` });
     try {
@@ -473,6 +496,15 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.deepEqual(startupBurst.values, Array.from({ length: 1200 }, (_, i) => i));
   const calls = await client.evaluate('window.probeCalls(1200)');
   assert.deepEqual(calls, Array.from({ length: 1200 }, (_, i) => i));
+  await bridge.client.evaluate('window.received=[]');
+  await client.evaluate("void (window.managerPriorityFlood=window.probeCalls(300,'manager-priority'))");
+  await wait(100);
+  const managerPressure = await client.evaluate('({pending:window.__C2W_METRICS__.pending,queued:window.__C2W_METRICS__.queued})');
+  assert.ok(managerPressure.pending >= 32 && managerPressure.queued > 25, `manager priority fixture did not create pressure: ${JSON.stringify(managerPressure)}`);
+  assert.deepEqual(await client.evaluate('window.probeAppServerManager()'), { ready: true, echo: true });
+  const callsBeforeManager = await bridge.client.evaluate("window.received.filter(value=>value.type==='flow-probe').length");
+  assert.ok(callsBeforeManager < 300, `manager traffic waited behind ${callsBeforeManager} startup calls`);
+  assert.deepEqual(await client.evaluate('window.managerPriorityFlood'), Array.from({ length: 300 }, (_, i) => i));
   const lateDelivery = await client.evaluate('window.probeSerialHttp(2,50)');
   assert.deepEqual(lateDelivery.values, [0,1], 'an HTTP dispatch acknowledgement cannot end the test before delayed SSE delivery');
   assert.equal(await client.evaluate('window.__C2W_METRICS__.peakPending<=64&&window.__C2W_METRICS__.queued===0&&!document.querySelector("#codex2web-status")'), true, 'startup requests use flow control without a disconnect notice');
