@@ -24,30 +24,41 @@ export function discoverApp(explicit) {
   }
   for (const candidate of candidates) {
     for (const root of [candidate, path.join(candidate, 'app'), path.dirname(candidate)]) {
-      const asarPath = path.join(root, 'resources', 'app.asar');
-      if (!fs.existsSync(asarPath)) continue;
-      const archive = new AsarReader(asarPath);
+      const mainAsarPath = path.join(root, 'resources', 'app.asar');
+      if (!fs.existsSync(mainAsarPath)) continue;
+      const mainArchive = new AsarReader(mainAsarPath);
+      let archive = mainArchive;
+      let asarPath = mainAsarPath;
       try {
-        const pkg = archive.json('package.json');
+        const pkg = mainArchive.json('package.json');
         const main = String(pkg.main || '').replaceAll('\\', '/');
-        if (!archive.entry('webview/index.html')) continue;
+        if (!mainArchive.entry('webview/index.html')) {
+          const webviewAsarPath = path.join(root, 'resources', 'webview.asar');
+          if (!fs.existsSync(webviewAsarPath)) continue;
+          archive = new AsarReader(webviewAsarPath);
+          asarPath = webviewAsarPath;
+          if (!archive.entry('webview/index.html')) continue;
+        }
         const executable = ['ChatGPT.exe', 'Codex.exe'].map(name => path.join(root, name)).find(file => fs.existsSync(file));
         if (!executable) continue;
         const preloadFile = '.vite/build/preload.js';
-        const preload = archive.entry(preloadFile) ? archive.read(preloadFile).toString('utf8') : '';
+        const preload = mainArchive.entry(preloadFile) ? mainArchive.read(preloadFile).toString('utf8') : '';
         const methods = derivePreloadMethods(preload);
         const channels = [...new Set([...preload.matchAll(/ipcRenderer\.(?:invoke|send|sendSync|postMessage)\("([^"\n]+)"/g)].map(m => m[1]))];
         const required = ['codex_desktop:message-from-view', 'codex_desktop:connect-app-host'];
         const missing = required.filter(channel => !channels.includes(channel));
-        const stat = fs.statSync(asarPath);
+        const mainStat = fs.statSync(mainAsarPath), stat = fs.statSync(asarPath);
         return {
-          root: fs.realpathSync(root), resources: path.dirname(asarPath), asarPath, executable,
+          root: fs.realpathSync(root), resources: path.dirname(mainAsarPath), asarPath, mainAsarPath, executable,
           version: String(pkg.version), main, preloadFile, methods, channels, missing,
-          fingerprint: crypto.createHash('sha256').update(`${archive.headerHash()}:${stat.size}`).digest('hex').slice(0, 20),
+          fingerprint: crypto.createHash('sha256').update(`${mainArchive.headerHash()}:${mainStat.size}:${archive.headerHash()}:${stat.size}`).digest('hex').slice(0, 20),
           sourceHeaderHash: archive.headerHash(), asarBytes: stat.size,
           compatibleStructure: Boolean(archive.entry('webview/index.html')),
         };
-      } finally { archive.close(); }
+      } finally {
+        if (archive !== mainArchive) archive.close();
+        mainArchive.close();
+      }
     }
   }
   throw new Error('找不到可用的 Codex 桌面安装包。可用 --app 指定包含 resources/app.asar 的安装目录。');

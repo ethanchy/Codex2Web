@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AsarReader } from '../src/asar.mjs';
 import { writeAsar } from './helpers/asar-fixture.mjs';
-import { derivePreloadMethods } from '../src/discovery.mjs';
+import { derivePreloadMethods, discoverApp } from '../src/discovery.mjs';
 import { encode, decode } from '../src/wire.mjs';
 import { Auth } from '../src/auth.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
@@ -33,6 +33,22 @@ test('preload discovery keeps JavaScript names distinct from IPC channels', () =
   const methods = derivePreloadMethods('connectGitWorker:e=>o.ipcRenderer.invoke("codex_desktop:connect-git-worker",e),acknowledgeChunkedMessage:(e,t)=>{o.ipcRenderer.send("codex_desktop:chunked-message-ack",e,t)}');
   assert.equal(methods.connectGitWorker.channel, 'codex_desktop:connect-git-worker');
   assert.equal(methods.acknowledgeChunkedMessage.mode, 'send');
+});
+test('App discovery supports the split webview.asar layout', t => {
+  const root = temporary(t), resources = path.join(root, 'resources');
+  fs.writeFileSync(path.join(root, 'ChatGPT.exe'), 'fixture');
+  writeAsar(path.join(resources, 'app.asar'), {
+    'package.json': JSON.stringify({ version: '26.fixture', main: '.vite/build/early-bootstrap.js' }),
+    '.vite/build/preload.js': 'a.ipcRenderer.invoke("codex_desktop:message-from-view");a.ipcRenderer.postMessage("codex_desktop:connect-app-host")',
+  });
+  const webviewAsar = path.join(resources, 'webview.asar');
+  writeAsar(webviewAsar, { 'webview/index.html': '<html><head></head><body>split fixture</body></html>' });
+  const app = discoverApp(root);
+  assert.equal(app.version, '26.fixture');
+  assert.equal(app.asarPath, webviewAsar);
+  assert.equal(app.mainAsarPath, path.join(resources, 'app.asar'));
+  assert.equal(app.compatibleStructure, true);
+  assert.deepEqual(app.missing, []);
 });
 test('conversation width highlight follows the open panel rather than a saved width', () => {
   const bridge = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'bridge.js'), 'utf8');
