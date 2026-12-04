@@ -111,6 +111,7 @@
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
   const startupTiming = new URLSearchParams(location.search).get('c2w-timing') === '1' ? {
     bridgeMs: performance.now(), transportMs: null, appHostMs: null, logoShownMs: null, logoGoneMs: null,
+    initialRoute: Boolean(document.querySelector('meta[name="initial-route"]')), sidebarLookupMs: null, sidebarNavigateMs: null,
     editorMs: null, recentMs: null, readyMs: null, longTasks: 0, longTaskMs: 0, longestTaskMs: 0,
   } : null;
   if (startupTiming) metrics.startup = startupTiming;
@@ -161,11 +162,12 @@
       logoWasVisible = logo;
 
       const recent = cfg.recentConversation?.conversationId;
-      if (recent && sideChatSync?.inspect?.().parent?.conversationId === recent) startupTiming.recentMs ??= now;
+      const targetReady = !recent || sideChatSync?.inspect?.().parent?.conversationId === recent;
+      if (recent && targetReady) startupTiming.recentMs ??= now;
       const editor = [...document.querySelectorAll('[data-codex-composer="true"][contenteditable="true"], [data-composer-placement="thread"] textarea:not([disabled]):not([readonly])')]
         .some(element => element.getClientRects().length && !element.closest('[inert],[aria-hidden="true"]'));
       if (editor) startupTiming.editorMs ??= now;
-      if (!logo && editor && (!recent || startupTiming.recentMs !== null)) startupTiming.readyMs = now;
+      if (!logo && editor && targetReady) startupTiming.readyMs = now;
       if (startupTiming.readyMs === null && now < 60000) return;
 
       const nav = performance.getEntriesByType('navigation')[0];
@@ -694,6 +696,7 @@
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
   sideChatSync = globalThis.__codex2webInstallSideChatSync?.({
     source: 'browser', emitInitial: false, recentConversation: cfg.recentConversation,
+    onRecentTiming: startupTiming ? phase => { startupTiming[phase] ??= performance.now(); } : undefined,
     send: state => request({ operation: 'side-chat-state', state }),
     onParentChange: conversation => fetch('/api/recent-conversation', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },
       body: JSON.stringify({ clientId: cfg.clientId, conversation }) }).then(async response => { if (!response.ok) throw new Error((await response.json()).error || '最近会话保存失败'); }),

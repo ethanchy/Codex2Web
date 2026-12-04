@@ -43,10 +43,25 @@
 
   globalThis.__codex2webInstallSideChatSync = function installSideChatSync(options = {}) {
     let stopped = false, runtime = null, current = null, unsubscribe = null, applying = false, bindTimer = null;
+    let tabFactoryPromise;
     let lastHash = '', lastRecentKey = '', initialBound = false, resumeFinished = false, resumeDeadline = 0, resumeSidebarExpanded = false;
     const pending = new Map();
     const status = { available: false, bound: false, resumed: false, error: '', parent: null, tabs: 0 };
     const report = error => { status.error = String(error?.message || error).slice(0, 500); options.report?.(status.error); };
+
+    const registered = (require, ids) => ids.every(id => typeof require.m?.[id] === 'function' || Boolean(require.c?.[id]?.exports));
+    async function loadBundledModules(require, read) {
+      const ready = read();
+      if (ready) return ready;
+      for (const chunk of retryChunks) {
+        try {
+          await require.e(chunk);
+          const loaded = read();
+          if (loaded) return loaded;
+        } catch {}
+      }
+      return null;
+    }
 
     async function loadRuntime() {
       if (runtime) return runtime;
@@ -55,29 +70,29 @@
         try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
       }
       if (!require) throw new Error('Official UI module loader is unavailable');
-      const registered = id => typeof require.m?.[id] === 'function' || Boolean(require.c?.[id]?.exports);
-      let side, component;
-      if (registered('zTux') && registered('tjIF')) {
-        side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab;
-      }
-      if (!side || !component) {
-        for (const chunk of retryChunks) {
-          try {
-            await require.e(chunk);
-            if (!registered('zTux') || !registered('tjIF')) continue;
-            side = require('zTux'); component = require('tjIF').LocalConversationSideChatTab;
-            if (side && component) break;
-          } catch {}
-        }
-      }
-      if (!side?.sideChatTabType || typeof component !== 'function') throw new Error('Official side chat modules are unavailable');
-      if (!['XXJV', 'tSEg', 'QcW8'].every(registered)) throw new Error('Official thread panel modules are unavailable');
+      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']))) throw new Error('Official thread panel modules are unavailable');
       const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
       const panel = threadPanel.A0('right');
       if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
-      runtime = { require, side, component, threadPanel, routeToken, shell, panel };
+      runtime = { require, threadPanel, routeToken, shell, panel };
       status.available = true; status.error = '';
       return runtime;
+    }
+
+    function loadTabFactory({ require }) {
+      // Reading the current route and observing existing tabs only needs the
+      // panel controller. Load the renderer for a tab when we must create it.
+      if (!tabFactoryPromise) tabFactoryPromise = (async () => {
+        const factory = await loadBundledModules(require, () => {
+          if (!registered(require, ['zTux', 'tjIF'])) return null;
+          const type = require('zTux').sideChatTabType;
+          const component = require('tjIF').LocalConversationSideChatTab;
+          return type && typeof component === 'function' ? { type, component } : null;
+        });
+        if (!factory) throw new Error('Official side chat modules are unavailable');
+        return factory;
+      })().catch(error => { tabFactoryPromise = null; throw error; });
+      return tabFactoryPromise;
     }
 
     function scopeFrom(element, routeToken) {
@@ -166,7 +181,10 @@
 
     async function restoreRecent(scope) {
       if (resumeFinished || parentOf(scope?.value) || !options.recentConversation) return false;
-      if (!resumeDeadline) resumeDeadline = Date.now() + 15000;
+      if (!resumeDeadline) {
+        resumeDeadline = Date.now() + 15000;
+        options.onRecentTiming?.('sidebarLookupMs');
+      }
       const row = findRecentRow(options.recentConversation.conversationId);
       if (!row) {
         expandMobileSidebarForResume();
@@ -174,7 +192,9 @@
         else resumeFinished = true;
         return false;
       }
-      resumeFinished = true; row.click(); status.resumed = true; scheduleBind(); return true;
+      resumeFinished = true;
+      options.onRecentTiming?.('sidebarNavigateMs');
+      row.click(); status.resumed = true; scheduleBind(); return true;
     }
 
     function publish(scope, tabs, active, open, initial = false) {
@@ -197,7 +217,7 @@
       });
     }
 
-    async function applyNow(state, scope, rt) {
+    function applyNow(state, scope, rt, factory) {
       if (parentKey(state.parent) !== parentKey(parentOf(scope.value))) return false;
       applying = true;
       try {
@@ -207,8 +227,8 @@
         for (const remote of state.tabs) {
           if (localByKey.has(remote.key)) continue;
           const content = copy(remote.content);
-          if (remote.type === 'side-conversation') content.SideChatTab = rt.component;
-          rt.panel.openTab(scope, rt.side.sideChatTabType, { id: remote.tabId, kind: remote.tabKind || undefined,
+          if (remote.type === 'side-conversation') content.SideChatTab = factory.component;
+          rt.panel.openTab(scope, factory.type, { id: remote.tabId, kind: remote.tabKind || undefined,
             title: remote.title, durableRoute: remote.durableRoute || undefined, props: { content }, target: 'right',
             revealAndFocus: false, preserveFocus: true, openedInBackground: true });
         }
@@ -227,6 +247,24 @@
       } finally { applying = false; }
     }
 
+    async function applyPending(scope, rt) {
+      if (stopped || current?.scope !== scope) return false;
+      const key = parentKey(parentOf(scope.value));
+      let state = pending.get(key);
+      if (!state) return false;
+      const localKeys = new Set(scope.get(rt.panel.tabs$).map(tab => serializeTab(tab)?.key));
+      let factory;
+      if (state.tabs.some(tab => !localKeys.has(tab.key))) {
+        factory = await loadTabFactory(rt);
+        if (stopped || current?.scope !== scope || parentKey(parentOf(scope.value)) !== key) return false;
+        // A newer state may arrive while the optional chunks are loading.
+        state = pending.get(key);
+        if (!state) return false;
+      }
+      pending.delete(key);
+      return applyNow(state, scope, rt, factory);
+    }
+
     async function bind() {
       if (stopped) return;
       if (!officialUiReady()) return;
@@ -234,14 +272,17 @@
         const rt = await loadRuntime(), scope = findScope(rt.routeToken, true);
         const key = scope ? parentKey(parentOf(scope.value)) : '';
         if (!scope) return;
-        if (current?.node === scope.node && current.key === key) { await restoreRecent(scope); return; }
+        if (current?.node === scope.node && current.key === key) {
+          if (!await restoreRecent(scope) && current?.key === key) await applyPending(current.scope, rt);
+          return;
+        }
         unsubscribe?.(); unsubscribe = null;
         current = { scope, node: scope.node, key };
         status.bound = true; status.parent = parentOf(scope.value);
         if (await restoreRecent(scope)) return;
         reportRecent(scope);
-        const queued = pending.get(current.key);
-        if (queued) { pending.delete(current.key); await applyNow(queued, scope, rt); }
+        await applyPending(scope, rt).catch(report);
+        if (stopped || current?.scope !== scope || current.key !== parentKey(parentOf(scope.value))) return;
         observe(scope, rt); initialBound = true;
       } catch (error) { report(error); }
     }
@@ -276,7 +317,7 @@
         try {
           const rt = await loadRuntime();
           if (!current?.scope || current.key !== key) { scheduleBind(); return false; }
-          pending.delete(key); return await applyNow(state, current.scope, rt);
+          return await applyPending(current.scope, rt);
         } catch (error) { report(error); return false; }
       },
       inspect: () => ({ ...status, pending: pending.size }),
