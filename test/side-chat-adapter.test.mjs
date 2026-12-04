@@ -71,10 +71,13 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     await wait(120);
     assert.equal(requireCalls, 0, 'official modules must stay untouched while the startup loader is visible');
     assert.equal(rowClicks, 0);
+    assert.equal(adapter.hasLocalThread('parent'), false);
     assert.equal(tabs.length, 0);
     startupVisible = false; mutationCallback();
     await wait(260);
     assert.equal(rowClicks, 1);
+    assert.equal(adapter.hasLocalThread('parent'), true);
+    assert.equal(adapter.hasLocalThread('unlisted'), false);
     assert.equal(scope.value.conversationId, 'parent');
     assert.equal(scope.value.clientThreadId, 'local:parent');
     assert.equal(scope.value.routeConversationId, 'parent');

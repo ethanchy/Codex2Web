@@ -262,6 +262,13 @@
     }, 1500);
 
     return {
+      hasLocalThread(conversationId) {
+        if (!officialUiReady()) return false;
+        const active = parentOf(current?.scope?.value);
+        if (active?.routeKind === 'local-thread' && active.conversationId === conversationId &&
+            (active.hostId === null || active.hostId === 'local')) return true;
+        return Boolean(findRecentRow(conversationId));
+      },
       async apply(state) {
         if (!state?.parent) return false;
         const key = parentKey(state.parent); pending.set(key, state);

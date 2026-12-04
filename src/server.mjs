@@ -18,7 +18,7 @@ import { DeliveryHistory } from './delivery-history.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
-import { normalizeRecentConversation } from './recent-conversation.mjs';
+import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeChunk, fileTreeVariant, fileTreeImportMap, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
@@ -526,14 +526,18 @@ export async function startGateway(options = {}) {
           const client = { id, sessionId: session.id, external, createdAt: performance.now(), response: null, pending: 0, pendingBytes: 0,
             portQueues: new Map(), everConnected: false, history: history.create(), metrics, timer: setTimeout(() => dispose(id), 60000) };
           clients.set(id, client);
-          const snapshot = await bridge.request('bootstrap');
+          const recent = recentConversation;
+          const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
+          const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
-          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
+          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
+          const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
+            ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const treeMap = archive.entry('webview/' + fileTreeChunk) ? fileTreeImportMap(base) : '';
           const preloadMarkup = relative === 'index.html' ? preloadTags(startupPreloads(app.fingerprint, archive)) : '';
-          html = html.replace('<head>', `<head><base href="${base}">${preloadMarkup}${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
+          html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const packAt = measureStartup ? performance.now() : 0;
           const value = await pack(data, contentEncoding(req.headers['accept-encoding']));
