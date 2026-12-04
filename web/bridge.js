@@ -109,6 +109,11 @@
   const pending = new Map();
   const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0, reconnects: 0 };
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
+  const startupTiming = new URLSearchParams(location.search).get('c2w-timing') === '1' ? {
+    bridgeMs: performance.now(), transportMs: null, appHostMs: null, logoShownMs: null, logoGoneMs: null,
+    editorMs: null, recentMs: null, readyMs: null, longTasks: 0, longTaskMs: 0, longestTaskMs: 0,
+  } : null;
+  if (startupTiming) metrics.startup = startupTiming;
   let socket, events, socketTimer, reconnectTimer, reconnectAttempt = 0, incoming = Promise.resolve(), requestId = 0, sideChatSync;
   const queuedSideChatStates = [];
   // Both queued requests and sent requests awaiting a result have a replayable
@@ -132,6 +137,53 @@
     sessionStorage.removeItem(diagnosisKey);
   } catch {}
   metrics.loadCause = loadCause;
+
+  if (startupTiming) observeStartup();
+  function observeStartup() {
+    performance.setResourceTimingBufferSize?.(1000);
+    let logoWasVisible = false, taskObserver;
+    const recordTasks = entries => {
+      for (const entry of entries) {
+        startupTiming.longTasks++;
+        startupTiming.longTaskMs += entry.duration;
+        startupTiming.longestTaskMs = Math.max(startupTiming.longestTaskMs, entry.duration);
+      }
+    };
+    if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
+      taskObserver = new PerformanceObserver(list => recordTasks(list.getEntries()));
+      taskObserver.observe({ type: 'longtask', buffered: true });
+    }
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const logo = Boolean(document.querySelector('.startup-loader'));
+      if (logo) startupTiming.logoShownMs ??= now;
+      if (!logo && logoWasVisible) startupTiming.logoGoneMs = now;
+      logoWasVisible = logo;
+
+      const recent = cfg.recentConversation?.conversationId;
+      if (recent && sideChatSync?.inspect?.().parent?.conversationId === recent) startupTiming.recentMs ??= now;
+      const editor = [...document.querySelectorAll('[data-codex-composer="true"][contenteditable="true"], [data-composer-placement="thread"] textarea:not([disabled]):not([readonly])')]
+        .some(element => element.getClientRects().length && !element.closest('[inert],[aria-hidden="true"]'));
+      if (editor) startupTiming.editorMs ??= now;
+      if (!logo && editor && (!recent || startupTiming.recentMs !== null)) startupTiming.readyMs = now;
+      if (startupTiming.readyMs === null && now < 60000) return;
+
+      const nav = performance.getEntriesByType('navigation')[0];
+      if (nav) {
+        startupTiming.responseStartMs = nav.responseStart;
+        startupTiming.domInteractiveMs = nav.domInteractive;
+        startupTiming.serverTiming = Object.fromEntries(Array.from(nav.serverTiming || [], entry => [entry.name, entry.duration]));
+      }
+      const resources = performance.getEntriesByType('resource').filter(entry => entry.name.startsWith(location.origin + '/'));
+      startupTiming.resourceCount = resources.length;
+      startupTiming.transferredBytes = resources.reduce((total, entry) => total + entry.transferSize, 0);
+      if (taskObserver) {
+        recordTasks(taskObserver.takeRecords());
+        taskObserver.disconnect();
+      }
+      clearInterval(timer);
+    }, 50);
+  }
 
   let checkingReload = false, reloadTimer;
   async function reloadWhenVisible() {
@@ -192,6 +244,7 @@
     }
     if (message.resumeKey) resumeKey = message.resumeKey;
     if (resumed) metrics.reconnects++;
+    if (startupTiming) startupTiming.transportMs ??= performance.now();
     connected = true; firstConnection = false; socketFailure = '';
     reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
     for (const item of pending.values()) armResultTimeout(item);
@@ -566,6 +619,7 @@
     // Register before native startup messages arrive. HTTP waits for its connect
     // acknowledgement; WebSocket sends rely on the gateway's per-port order.
     const manager = event.data.type === 'codex_desktop:connect-app-server-manager';
+    if (startupTiming && !manager) startupTiming.appHostMs ??= performance.now();
     const nativeReady = manager ?
       request({ operation: 'connect-manager', portId: id, hostId: event.data.hostId, generation: event.data.generation }, true, true) :
       request({ operation: 'connect', portId: id });

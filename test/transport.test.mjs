@@ -51,14 +51,17 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
     if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  async function page() {
+  async function page(query = '') {
     const root = await fetch(gateway.address);
     const cookie = root.headers.get('set-cookie').split(';')[0];
-    const html = await (await fetch(`${gateway.address}/codex/index.html`, { headers: { cookie } })).text();
+    const response = await fetch(`${gateway.address}/codex/index.html${query}`, { headers: { cookie } });
+    const html = await response.text();
     const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(html)[1]);
-    return { cfg, cookie, html };
+    return { cfg, cookie, html, timing: response.headers.get('server-timing') };
   }
-  const a = await page(), b = await page();
+  const a = await page('?c2w-timing=1'), b = await page();
+  assert.match(a.timing, /^archive;dur=[\d.]+, bootstrap;dur=[\d.]+, html-pack;dur=[\d.]+$/);
+  assert.equal(b.timing, null);
   assert.ok(a.html.includes('/codex/_v/fixture-hash/'));
   assert.match(a.html, /touch-focus\.js\?v=/);
   assert.match(a.html, /mobile-composer\.js\?v=/);
@@ -82,6 +85,11 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.deepEqual(bridge.received, Array.from({ length: 20 }, (_, i) => i));
   assert.equal(peer.messages.some(value => value.id === 1), false, 'an unrelated slow call must not block outgoing port messages');
   await until(() => peer.messages.some(value => value.id === 22));
+  const diagnosis = await (await fetch(gateway.address + '/api/status', { headers: { cookie: a.cookie } })).json();
+  const timed = diagnosis.performance.filter(client => client.startup);
+  assert.equal(timed.length, 1);
+  assert.ok(timed[0].startup.desktopCalls >= 21);
+  assert.ok(timed[0].startup.gatewayQueueTotalMs >= timed[0].startup.gatewayQueueMaxMs);
   const managerPort = '87654321-4321-4321-4321-cba987654321';
   peer.send({ id: 23, operation: 'connect-manager', portId: managerPort, hostId: 'fixture-host', generation: 7 });
   await until(() => bridge.managers.length === 1);
