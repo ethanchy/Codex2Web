@@ -121,6 +121,14 @@
   }
   globalThis.addEventListener('message', onMessage);
 
+  function sendBatch(clientId, portId, values) {
+    const entry = ports.get(portId);
+    if (!entry || entry.clientId !== clientId) throw new Error('MessagePort 已断开');
+    if (!Array.isArray(values) || !values.length || values.length > 64) throw new Error('Invalid message batch');
+    for (const value of values) entry.port.postMessage(decode(value));
+    return true;
+  }
+
   const agent = {
     async call(clientId, method, args) {
       if (!nativeMethods.has(method)) throw new Error(`当前 App 没有暴露接口 ${method}`);
@@ -153,13 +161,16 @@
       entry.port.postMessage(decode(data));
       return true;
     },
-    sendBatch(clientId, portId, values) {
-      const entry = ports.get(portId);
-      if (!entry || entry.clientId !== clientId) throw new Error('MessagePort 已断开');
-      if (!Array.isArray(values) || !values.length || values.length > 64) throw new Error('Invalid message batch');
-      // One local bridge invocation, preserving every message and its order.
-      for (const value of values) entry.port.postMessage(decode(value));
-      return true;
+    sendBatch,
+    sendStartupBatches(clientId, portId, batches) {
+      if (!Array.isArray(batches) || batches.length < 2 || batches.length > 8) throw new Error('Invalid startup batches');
+      let sent = 0;
+      for (const values of batches) {
+        try { sendBatch(clientId, portId, values); }
+        catch (error) { return { sent, error: error.message }; }
+        sent++;
+      }
+      return { sent };
     },
     closePort(clientId, portId) {
       const entry = ports.get(portId);

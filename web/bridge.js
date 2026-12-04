@@ -453,12 +453,13 @@
       try {
         if (!connected) await waitUntilConnected();
         if (metrics.transport !== 'websocket') await nativeReady;
+        const startupBatch = !priority && metrics.transport === 'websocket' && workspaceStarting();
         while (entry.batch.length && !pageClosed && ports.has(id)) {
           const values = [];
           let bytes = 0;
           do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
           while (entry.batch.length && values.length < maxPortBatchCount && bytes < targetPortBatchBytes);
-          const result = request({ operation: 'send-batch', portId: id, data: values }, true, priority);
+          const result = request({ operation: 'send-batch', portId: id, data: values, ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
           if (metrics.transport === 'websocket') void result.catch(failed);
           else await result;
         }
