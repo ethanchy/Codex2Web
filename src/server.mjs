@@ -19,7 +19,8 @@ import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
-import { fileTreeChunk, fileTreeVariant, fileTreeImportMap, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { fileTreeChunk, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { DotSocketRelays, dotSocketAsset, dotSocketChunk, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
@@ -66,6 +67,7 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
+  const dotRelays = new DotSocketRelays(bridge);
   const history = new DeliveryHistory();
   const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
   if (!Number.isSafeInteger(clientResumeMs) || clientResumeMs < 10) throw new Error('Invalid client resume window');
@@ -172,6 +174,7 @@ export async function startGateway(options = {}) {
   }
   function dispose(id) {
     const client = clients.get(id); if (!client) return;
+    dotRelays.closeClient(id);
     history.clear(client.history);
     clearTimeout(client.timer); const response = client.response; client.response = null; response?.end();
     client.stream?.destroy();
@@ -257,6 +260,8 @@ export async function startGateway(options = {}) {
     } finally { client.pending--; client.pendingBytes -= bytes; }
   }
   bridge.on('event', message => {
+    // Dot frames belong only to the dedicated relay: no broadcasts, replay or diagnostics.
+    if (message.type === 'dot-socket') { dotRelays.receive(message); return; }
     if (message.type === 'recent-conversation') {
       try { void rememberRecentConversation(message.conversation).catch(error => bridge.log('error', `最近会话保存失败：${error.message}`)); }
       catch (error) { bridge.log('error', `最近会话状态无效：${error.message}`); }
@@ -272,7 +277,7 @@ export async function startGateway(options = {}) {
     if (message.clientId) { const client = clients.get(message.clientId); if (client) push(client, message); }
     else for (const client of clients.values()) push(client, message);
   });
-  bridge.on('reset', () => { sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
+  bridge.on('reset', () => { dotRelays.reset(); sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
 
   async function connect() {
     if (bridge.state === 'ready') return;
@@ -327,7 +332,7 @@ export async function startGateway(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -357,10 +362,11 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
         const treeVariant = relative === fileTreeChunk && url.searchParams.get('c2w') === fileTreeVariant;
-        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : '');
+        const dotVariant = relative === dotSocketChunk && url.searchParams.get('c2w') === dotSocketVariant;
+        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
-          return treeVariant ? renderTreeWhileGitLoads(bytes) : bytes;
+          return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
         }, encoding);
         const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -517,6 +523,8 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         if (relative.endsWith('.html')) {
           const measureStartup = url.searchParams.get('c2w-timing') === '1';
+          // Relay the signed URL only over the existing HTTPS external entry.
+          const dotRelay = relative === 'index.html' && external && url.protocol === 'https:' && Boolean(archive.entry('webview/' + dotSocketChunk));
           const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
           const archiveMs = measureStartup ? performance.now() - readAt : 0;
@@ -524,20 +532,25 @@ export async function startGateway(options = {}) {
           const metrics = { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 };
           if (measureStartup) metrics.startup = { desktopCalls: 0, coalescedBatches: 0, gatewayQueueTotalMs: 0, gatewayQueueMaxMs: 0, desktopTotalMs: 0, desktopMaxMs: 0 };
           const client = { id, sessionId: session.id, external, createdAt: performance.now(), response: null, pending: 0, pendingBytes: 0,
-            portQueues: new Map(), everConnected: false, history: history.create(), metrics, timer: setTimeout(() => dispose(id), 60000) };
+            portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotRelay, timer: setTimeout(() => dispose(id), 60000) };
           clients.set(id, client);
           const recent = recentConversation;
           const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
-          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent }).replaceAll('<', '\\u003c');
+          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
+            ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
-          const treeMap = archive.entry('webview/' + fileTreeChunk) ? fileTreeImportMap(base) : '';
-          const preloadMarkup = relative === 'index.html' ? preloadTags(startupPreloads(app.fingerprint, archive)) : '';
-          html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
+          const imports = { ...(archive.entry('webview/' + fileTreeChunk) ? fileTreeImports(base) : {}),
+            ...(dotRelay ? dotSocketImports(base) : {}) };
+          const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
+          const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
+          const preloadMarkup = preloadTags(dotRelay ? preloads.map(file => file === dotSocketChunk ? dotSocketAsset : file) : preloads);
+          const dotScript = dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '';
+          html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const packAt = measureStartup ? performance.now() : 0;
           const value = await pack(data, contentEncoding(req.headers['accept-encoding']));
@@ -559,10 +572,17 @@ export async function startGateway(options = {}) {
     try {
       const { url } = access(req, external);
       const session = auth.getSession(req);
-      const protocol = `c2w-v1.${session?.csrf}`;
+      const dotSocket = url.pathname === dotSocketRoute;
+      const protocol = `${dotSocket ? 'c2w-dot-v1' : 'c2w-v1'}.${session?.csrf}`;
       const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
-      if (url.pathname !== '/api/socket' || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
+      if ((!dotSocket && url.pathname !== '/api/socket') || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
       const client = requireClient(url.searchParams.get('clientId'), session);
+      if (dotSocket) {
+        if (!client.dotRelay || client.external !== external || bridge.state !== 'ready' || !dotRelays.canAttach(client.id)) throw new Error('Unauthorized Dot relay');
+        const peer = upgradeSocket(req, socket, head, protocol);
+        if (peer) dotRelays.attach(client.id, peer, () => clients.get(client.id) === client && auth.getSession(req) === session);
+        return;
+      }
       // A device can return on a new network while the old TCP connection is
       // still open here. Only its authenticated page can replace that socket.
       const previous = client.socket;

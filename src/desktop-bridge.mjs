@@ -68,7 +68,7 @@ export class DesktopBridge extends EventEmitter {
   request(operation, args = []) {
     if (this.state !== 'ready' || !this.client) return Promise.reject(new Error('Codex 尚未连接；请先完成本地调试接口设置。'));
     const allowed = ['call', 'connect', 'connectManager', 'subscribeWorker', 'unsubscribeWorker', 'applySideChatState',
-      'send', 'sendBatch', 'sendStartupBatches', 'closePort', 'closeClient', 'bootstrap', 'inspect'];
+      'send', 'sendBatch', 'sendStartupBatches', 'closePort', 'closeClient', 'bootstrap', 'inspect', 'openDotSocket', 'sendDotSocket', 'closeDotSocket'];
     if (!allowed.includes(operation)) return Promise.reject(new Error('Unsupported bridge operation'));
     return this.client.evaluate(`globalThis.__codex2webAgent[${JSON.stringify(operation)}](...${JSON.stringify(args)})`);
   }
