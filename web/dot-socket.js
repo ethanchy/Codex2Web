@@ -2,8 +2,8 @@
   const cfg = window.__C2W_CONFIG__, NativeSocket = window.WebSocket;
   if (!cfg?.dotRelay || !NativeSocket) return;
   const endpoint = new URL('/api/dot-socket', location.href);
-  if (endpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) return;
-  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (endpoint.protocol !== 'https:') return;
+  endpoint.protocol = 'wss:';
   endpoint.searchParams.set('clientId', cfg.clientId);
   const directNext = new WeakSet();
 
@@ -11,7 +11,6 @@
     constructor(address, owner) {
       super();
       this.url = address;
-      this.c2wViaDesktop = true;
       this.readyState = NativeSocket.CONNECTING;
       const peer = this.peer = new NativeSocket(endpoint, `c2w-dot-v1.${cfg.csrf}`);
       peer.addEventListener('open', () => {

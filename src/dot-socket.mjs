@@ -1,6 +1,44 @@
 import { randomUUID } from 'node:crypto';
 
 export const dotSocketRoute = '/api/dot-socket';
+export const dotSocketChunk = 'assets/async/400187.2ef54b8a93.js';
+export const dotSocketVariant = 'dot-relay-3';
+export const dotSocketAsset = `${dotSocketChunk}?c2w=${dotSocketVariant}`;
+
+export function dotSocketImports(base) {
+  const asset = '/' + dotSocketChunk;
+  return Object.fromEntries([asset, '/codex/' + dotSocketChunk, base + dotSocketChunk].map(url => [url, '/' + dotSocketAsset]));
+}
+
+const providerStart = 'BCjz:(function(e,t,n){';
+const providerEnd = '}),Kwur:(function(e,t,n){';
+const providerShim = `
+    const c2wDotTransports = new WeakSet;
+    function c2wConnectDot(transport, url) {
+      if (c2wDotTransports.has(transport)) try {
+        const relay = globalThis.__C2W_OPEN_DOT_SOCKET__?.(url, transport);
+        if (relay) return relay;
+      } catch {}
+      return new WebSocket(url);
+    }
+  `;
+const anchors = [
+  ['getTopic(e){let t=this.topics.get(e);',
+    'getTopic(e){if(e==="calpico-chatgpt-messaging"||e==="calpico-chatgpt-messaging-all")c2wDotTransports.add(this.socket);let t=this.topics.get(e);'],
+  ['let n=new WebSocket(t);this.socket=n,', 'let n=c2wConnectDot(this,t);this.socket=n,'],
+];
+
+// Adapt only the known served PubSub provider. Do not touch its handshake
+// callbacks, retries, subscription acknowledgements, or the installed archive.
+export function relayDotSocketAsset(bytes) {
+  const start = bytes.indexOf(providerStart), end = bytes.indexOf(providerEnd, start);
+  if (start < 0 || end <= start || bytes.lastIndexOf(providerStart) !== start) return bytes;
+  let provider = bytes.toString('utf8', start, end);
+  if (!anchors.every(([anchor]) => provider.includes(anchor) && provider.indexOf(anchor) === provider.lastIndexOf(anchor))) return bytes;
+  for (const [anchor, replacement] of anchors) provider = provider.replace(anchor, () => replacement);
+  return Buffer.concat([bytes.subarray(0, start), Buffer.from(provider.replace(providerStart, providerStart + providerShim)), bytes.subarray(end)]);
+}
+
 const maxMessage = 1024 * 1024;
 const maxRelays = 16;
 

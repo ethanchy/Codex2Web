@@ -20,9 +20,7 @@ import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeChunk, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
-import { DotDiagnosticsLog, dotDiagnosticsAsset, dotDiagnosticsChunk, dotDiagnosticsImports, dotDiagnosticsVariant,
-  instrumentDotDiagnostics, validateDotDiagnostics } from './dot-diagnostics.mjs';
-import { DotSocketRelays, dotSocketRoute } from './dot-socket.mjs';
+import { DotSocketRelays, dotSocketAsset, dotSocketChunk, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
@@ -69,7 +67,6 @@ export async function startGateway(options = {}) {
   const bridge = options.bridge || new DesktopBridge({ port: options.cdpPort || 9222 });
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
-  const dotDiagnostics = new DotDiagnosticsLog();
   const dotRelays = new DotSocketRelays(bridge);
   const history = new DeliveryHistory();
   const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
@@ -335,7 +332,7 @@ export async function startGateway(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-diagnostics.js', '/dot-socket.js'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -365,11 +362,11 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
         const treeVariant = relative === fileTreeChunk && url.searchParams.get('c2w') === fileTreeVariant;
-        const dotVariant = relative === dotDiagnosticsChunk && url.searchParams.get('c2w') === dotDiagnosticsVariant;
-        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotDiagnosticsVariant : '');
+        const dotVariant = relative === dotSocketChunk && url.searchParams.get('c2w') === dotSocketVariant;
+        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
-          return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? instrumentDotDiagnostics(bytes) : bytes;
+          return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
         }, encoding);
         const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -496,20 +493,6 @@ export async function startGateway(options = {}) {
         const value = await rememberRecentConversation(body.conversation);
         return json(res, { ok: true, conversation: value });
       }
-      if (url.pathname === '/api/dot-diagnostics' && req.method === 'GET') {
-        if (!local || !session.local) return json(res, { error: '请在主电脑读取 Dot 诊断。' }, 403);
-        return json(res, { reports: dotDiagnostics.snapshot() });
-      }
-      if (url.pathname === '/api/dot-diagnostics' && req.method === 'POST') {
-        let body;
-        try { body = JSON.parse((await readBody(req, 4096)).toString('utf8')); }
-        catch { return json(res, { error: '无效的 Dot 诊断批次。' }, 400); }
-        const client = clients.get(body?.clientId);
-        if (!client?.dotDiagnostics || client.sessionId !== session.id || client.external !== external) return json(res, { error: '未启用此页面的 Dot 诊断。' }, 403);
-        if (Object.keys(body).length !== 2 || !validateDotDiagnostics(body.events)) return json(res, { error: '无效的 Dot 诊断批次。' }, 400);
-        dotDiagnostics.record(client.id, external ? 'external' : local ? 'local' : 'lan', body.events);
-        res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end();
-      }
       if (url.pathname === '/api/client-close' && req.method === 'POST') {
         const body = await readJson(req); requireClient(body.clientId, session);
         dispose(body.clientId); return json(res, { ok: true });
@@ -540,13 +523,8 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         if (relative.endsWith('.html')) {
           const measureStartup = url.searchParams.get('c2w-timing') === '1';
-          const measureDot = relative === 'index.html' && url.searchParams.get('c2w-dot-diagnostics') === '1';
-          const dotAvailable = relative === 'index.html' && Boolean(archive.entry('webview/' + dotDiagnosticsChunk));
-          const dotMode = measureDot ? (dotAvailable ? 'active' : 'unsupported') : null;
-          // Send the signed URL through a protected public connection only.
-          // Permit localhost explicitly for the opt-in diagnostic page.
-          const dotRelay = dotAvailable && (external && url.protocol === 'https:' || local && dotMode === 'active');
-          const adaptDot = dotRelay || dotMode === 'active';
+          // Relay the signed URL only over the existing HTTPS external entry.
+          const dotRelay = relative === 'index.html' && external && url.protocol === 'https:' && Boolean(archive.entry('webview/' + dotSocketChunk));
           const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
           const archiveMs = measureStartup ? performance.now() - readAt : 0;
@@ -554,25 +532,24 @@ export async function startGateway(options = {}) {
           const metrics = { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 };
           if (measureStartup) metrics.startup = { desktopCalls: 0, coalescedBatches: 0, gatewayQueueTotalMs: 0, gatewayQueueMaxMs: 0, desktopTotalMs: 0, desktopMaxMs: 0 };
           const client = { id, sessionId: session.id, external, createdAt: performance.now(), response: null, pending: 0, pendingBytes: 0,
-            portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotRelay, dotDiagnostics: Boolean(dotMode), timer: setTimeout(() => dispose(id), 60000) };
+            portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotRelay, timer: setTimeout(() => dispose(id), 60000) };
           clients.set(id, client);
           const recent = recentConversation;
           const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
-            ...(dotRelay ? { dotRelay: true } : {}), ...(dotMode ? { dotDiagnostics: dotMode } : {}) }).replaceAll('<', '\\u003c');
+            ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const imports = { ...(archive.entry('webview/' + fileTreeChunk) ? fileTreeImports(base) : {}),
-            ...(adaptDot ? dotDiagnosticsImports(base) : {}) };
+            ...(dotRelay ? dotSocketImports(base) : {}) };
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
-          const preloadMarkup = preloadTags(adaptDot ? preloads.map(file => file === dotDiagnosticsChunk ? dotDiagnosticsAsset : file) : preloads);
-          const dotScript = (dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '') +
-            (dotMode ? `<script src="/dot-diagnostics.js?v=${version}&c=${cacheVersion}"></script>` : '');
+          const preloadMarkup = preloadTags(dotRelay ? preloads.map(file => file === dotSocketChunk ? dotSocketAsset : file) : preloads);
+          const dotScript = dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '';
           html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const packAt = measureStartup ? performance.now() : 0;

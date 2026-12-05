@@ -2,10 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { dotSocketPath } from '../src/dot-socket.mjs';
+import { dotSocketPath, relayDotSocketAsset } from '../src/dot-socket.mjs';
 
 const path = '/p29/ws/user/fixture-scope?verify=fixture';
 const address = 'wss://ws.chatgpt.com' + path;
+
+test('Dot asset patch preserves the original provider when an anchor changes', () => {
+  const lookup = 'getTopic(e){let t=this.topics.get(e);return t}';
+  const source = `export const m={BCjz:(function(e,t,n){class Client{${lookup}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Kwur:(function(e,t,n){})};`;
+  const bytes = Buffer.from(source), patched = relayDotSocketAsset(bytes).toString('utf8');
+  assert.match(patched, /c2wDotTransports\.add\(this\.socket\)/);
+  assert.match(patched, /let n=c2wConnectDot\(this,t\);this\.socket=n,n\.addEventListener\("open"/);
+  assert.ok(bytes.equals(Buffer.from(source)));
+  for (const incompatible of [source.replace(lookup, ''), source.replace(lookup, lookup.repeat(2)), 'export const other = true;']) {
+    const input = Buffer.from(incompatible);
+    assert.equal(relayDotSocketAsset(input), input);
+  }
+});
 
 test('Dot relay only accepts the fixed signed production user endpoint', () => {
   assert.equal(dotSocketPath(address), path);
@@ -35,6 +48,7 @@ test('browser waits for upstream open, passes Dot frames and falls back once aft
     return window.__C2W_OPEN_DOT_SOCKET__;
   };
   assert.equal(load('http://phone.example/index.html'), undefined);
+  assert.equal(load('http://127.0.0.1/index.html'), undefined);
   const connect = load('https://phone.example/index.html');
   const owner = {};
   assert.equal(connect('wss://other.invalid' + path, owner), null);

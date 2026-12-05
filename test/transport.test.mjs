@@ -8,7 +8,8 @@ import { EventEmitter } from 'node:events';
 import { startGateway } from '../src/server.mjs';
 import { Auth } from '../src/auth.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
-import { dotDiagnosticsChunk } from '../src/dot-diagnostics.mjs';
+import { dotSocketAsset, dotSocketChunk } from '../src/dot-socket.mjs';
+import { fileTreeChunk } from '../src/workspace-file-tree.mjs';
 import { writeAsar } from './helpers/asar-fixture.mjs';
 import { connectSocket } from './helpers/socket-client.mjs';
 
@@ -78,6 +79,7 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.match(a.html, /touch-focus\.js\?v=/);
   assert.match(a.html, /mobile-composer\.js\?v=/);
   assert.match(a.html, /side-chat-sync\.js\?v=/);
+  assert.equal(a.cfg.dotRelay, undefined);
   assert.notEqual(a.cfg.clientId, b.cfg.clientId);
   const url = `${gateway.address}/api/socket?clientId=${a.cfg.clientId}&compression=gzip`;
   const headers = { Cookie: a.cookie, Origin: gateway.address, 'Sec-WebSocket-Protocol': `c2w-v1.${a.cfg.csrf}` };
@@ -198,7 +200,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const dir = fs.mkdtempSync(path.join(work, 'proxy-transport-'));
   const asarPath = path.join(dir, 'app.asar');
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
-    ['webview/' + dotDiagnosticsChunk]: 'export const fixture = true;' });
+    ['webview/' + dotSocketChunk]: 'export const fixture = true;', ['webview/' + fileTreeChunk]: 'fixture tree' });
   const settingsFile = path.join(dir, 'settings.json');
   new Auth(settingsFile).setPassword('fixture-proxy-password');
   const proxyPort = await availablePort();
@@ -213,7 +215,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
     return requestNative(operation, args);
   };
   const gateway = await startGateway({ port: 0, bridge, settingsFile, metadataFile: path.join(dir, 'gateway.json'),
-    proxy: { enabled: true, origin: proxyOrigin, port: proxyPort }, app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
+    proxy: { enabled: true, origin: proxyOrigin, port: proxyPort }, app: { asarPath, version: 'fixture', fingerprint: '8fe9cbdf8719612fa139' } });
   const peers = [];
   t.after(async () => {
     peers.forEach(peer => peer.close()); await gateway.stop();
@@ -236,6 +238,13 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.equal(page.status, 200);
   const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(page.body)[1]);
   assert.equal(cfg.dotRelay, true);
+  assert.match(page.body, /<script src="\/dot-socket\.js\?v=/);
+  assert.equal(page.body.match(/type="importmap"/g).length, 1);
+  const imports = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(page.body)[1]).imports;
+  assert.equal(imports['/' + dotSocketChunk], '/' + dotSocketAsset);
+  assert.match(imports['/' + fileTreeChunk], /workspace-tree-1$/);
+  assert.ok(page.body.includes(`href="/${dotSocketAsset}"`));
+  assert.ok(!page.body.includes(`href="/${dotSocketChunk}"`));
   const socketUrl = `http://127.0.0.1:${proxyPort}/api/socket?clientId=${cfg.clientId}`;
   const headers = { Host: 'external.example:60237', Cookie: cookie, Origin: proxyOrigin, 'Sec-WebSocket-Protocol': `c2w-v1.${cfg.csrf}` };
   const peer = await connectSocket(socketUrl, headers); peers.push(peer);
@@ -274,16 +283,12 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   dot.close();
   await until(() => dotRequests.some(item => item.operation === 'closeDotSocket'));
 
-  const diagnostic = await request('/codex/?c2w-dot-diagnostics=1', { headers: { Cookie: cookie } });
-  const diagnosticConfig = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(diagnostic.body)[1]);
-  assert.equal(diagnosticConfig.dotDiagnostics, 'active');
+  const oldBookmark = await request('/codex/?c2w-dot-diagnostics=1', { headers: { Cookie: cookie } });
+  assert.match(oldBookmark.body, /"dotRelay":true/);
+  assert.doesNotMatch(oldBookmark.body, /dotDiagnostics|dot-diagnostics\.js/);
+  assert.equal((await request('/dot-diagnostics.js', { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await request('/api/dot-diagnostics', { headers: { Cookie: cookie } })).status, 404);
   assert.equal((await request('/api/dot-diagnostics', { method: 'POST',
-    headers: { Cookie: cookie, Origin: proxyOrigin, 'X-C2W-CSRF': diagnosticConfig.csrf, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clientId: diagnosticConfig.clientId,
-      events: [{ seq: 1, connection: 0, attempt: 0, stage: 'collector', state: 'ready', ms: 15 }] }),
-  })).status, 204);
-  assert.equal((await request('/api/dot-diagnostics', { headers: { Cookie: cookie } })).status, 403);
-  const localCookie = (await fetch(gateway.address)).headers.get('set-cookie').split(';')[0];
-  const diagnosticLog = await (await fetch(gateway.address + '/api/dot-diagnostics', { headers: { Cookie: localCookie } })).json();
-  assert.deepEqual(diagnosticLog.reports.map(({ source, events }) => [source, events[0].state]), [['external', 'ready']]);
+    headers: { Cookie: cookie, Origin: proxyOrigin, 'X-C2W-CSRF': cfg.csrf, 'Content-Type': 'application/json' }, body: '{}',
+  })).status, 404);
 });
