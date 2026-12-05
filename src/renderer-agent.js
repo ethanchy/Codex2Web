@@ -18,6 +18,7 @@
   const ports = new Map();
   const gitRequests = new Map();
   const workerSubscriptions = new Map();
+  const dotSockets = new Map();
   const shared = {};
   let sideChatSync = null, sideChatError = '', sideChatReady = Promise.resolve(null);
   let stopped = false;
@@ -60,6 +61,7 @@
     return id;
   }
   function closeClient(clientId) {
+    for (const [socketId, entry] of dotSockets) if (entry.clientId === clientId) closeDotSocket(clientId, socketId);
     for (const [id, item] of [...ports]) if (item.clientId === clientId) { item.port.close(); ports.delete(id); }
     for (const [id, owner] of [...gitRequests]) if (owner === clientId) gitRequests.delete(id);
     for (const [workerId, entry] of [...workerSubscriptions]) {
@@ -129,6 +131,43 @@
     return true;
   }
 
+  function openDotSocket(clientId, socketId, path) {
+    // The gateway supplies only a path. No page can ask the renderer to dial
+    // a different host, set request headers, or relax TLS/Origin handling.
+    if (dotSockets.size >= 16 || dotSockets.has(socketId) || typeof path !== 'string' || path.length > 4096 ||
+        !/^\/p\d{1,3}\/ws\/user\/[A-Za-z0-9._~-]{1,160}\?[^#\r\n]+$/.test(path)) return false;
+    const target = new URL('wss://ws.chatgpt.com' + path);
+    if (!target.searchParams.get('verify')) return false;
+    let ws;
+    try { ws = new WebSocket(target); } catch { return false; }
+    const entry = { clientId, ws };
+    dotSockets.set(socketId, entry);
+    const notify = (kind, values = {}) => {
+      if (dotSockets.get(socketId) === entry) emit({ type: 'dot-socket', clientId, socketId, kind, ...values });
+    };
+    ws.addEventListener('open', () => notify('open'));
+    ws.addEventListener('error', () => notify('error'));
+    ws.addEventListener('close', event => { notify('close', { code: event.code }); if (dotSockets.get(socketId) === entry) dotSockets.delete(socketId); });
+    ws.addEventListener('message', event => {
+      if (typeof event.data !== 'string') return; // The official Dot provider consumes text frames only.
+      if (event.data.length > 1024 * 1024) { notify('close', { code: 1009 }); closeDotSocket(clientId, socketId); return; }
+      notify('message', { data: event.data });
+    });
+    return true;
+  }
+  function sendDotSocket(clientId, socketId, data) {
+    const entry = dotSockets.get(socketId);
+    if (entry?.clientId !== clientId || entry.ws.readyState !== WebSocket.OPEN || entry.ws.bufferedAmount > 1024 * 1024 ||
+        typeof data !== 'string' || data.length > 1024 * 1024) return false;
+    try { entry.ws.send(data); return true; } catch { return false; }
+  }
+  function closeDotSocket(clientId, socketId) {
+    const entry = dotSockets.get(socketId);
+    if (entry?.clientId !== clientId) return;
+    dotSockets.delete(socketId);
+    try { entry.ws.close(); } catch {}
+  }
+
   const agent = {
     async call(clientId, method, args) {
       if (!nativeMethods.has(method)) throw new Error(`当前 App 没有暴露接口 ${method}`);
@@ -162,6 +201,7 @@
       return true;
     },
     sendBatch,
+    openDotSocket, sendDotSocket, closeDotSocket,
     sendStartupBatches(clientId, portId, batches) {
       if (!Array.isArray(batches) || batches.length < 2 || batches.length > 8) throw new Error('Invalid startup batches');
       let sent = 0;
@@ -209,6 +249,7 @@
       globalThis.removeEventListener('message', onMessage);
       for (const { port } of ports.values()) port.close();
       for (const { unsubscribe } of workerSubscriptions.values()) { try { unsubscribe(); } catch {} }
+      for (const [socketId, entry] of dotSockets) closeDotSocket(entry.clientId, socketId);
       ports.clear(); gitRequests.clear(); workerSubscriptions.clear();
     },
   };

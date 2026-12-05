@@ -1,5 +1,5 @@
 export const dotDiagnosticsChunk = 'assets/async/400187.2ef54b8a93.js';
-export const dotDiagnosticsVariant = 'dot-diagnostics-1';
+export const dotDiagnosticsVariant = 'dot-connection-2';
 export const dotDiagnosticsAsset = `${dotDiagnosticsChunk}?c2w=${dotDiagnosticsVariant}`;
 
 export function dotDiagnosticsImports(base) {
@@ -11,14 +11,16 @@ const providerStart = 'BCjz:(function(e,t,n){';
 const providerEnd = '}),Kwur:(function(e,t,n){';
 const hooks = [
   [providerStart, providerStart + `
+    const c2wDotTransports=new WeakSet;
     function c2wDotTrace(method,...args){try{globalThis.__C2W_DOT_TRACE__?.[method](...args)}catch{}}
     function c2wDotTopic(id){return id==="calpico-chatgpt-messaging"||id==="calpico-chatgpt-messaging-all"}
     function c2wDotSubscription(topic,state){if(c2wDotTopic(topic.topicId))c2wDotTrace("event",topic.client.socket,topic.client.socket.urlRequest,"subscription",state)}
+    function c2wDotConnect(transport,url){if(c2wDotTransports.has(transport))try{let relay=globalThis.__C2W_OPEN_DOT_SOCKET__?.(url,transport);if(relay)return relay}catch{}return new WebSocket(url)}
     c2wDotTrace("providerReady");
   `],
-  ['getTopic(e){let t=this.topics.get(e);', 'getTopic(e){if(c2wDotTopic(e))c2wDotTrace("watch",this.socket,this.socket.urlRequest);let t=this.topics.get(e);'],
+  ['getTopic(e){let t=this.topics.get(e);', 'getTopic(e){if(c2wDotTopic(e)){c2wDotTransports.add(this.socket);c2wDotTrace("watch",this.socket,this.socket.urlRequest)}let t=this.topics.get(e);'],
   ['let e=++this.urlRequest;try{let t=await this.getUrl();if(this.stopped||e!==this.urlRequest)return;let n=new WebSocket(t);',
-    'let e=++this.urlRequest,c2wStage="address",c2wOpened=!1;c2wDotTrace("event",this,e,"address","started");try{let t=await this.getUrl();if(this.stopped||e!==this.urlRequest)return;c2wDotTrace("event",this,e,"address","string"==typeof t&&t.length?"resolved":"missing");c2wStage="socket";c2wDotTrace("event",this,e,"socket","started");let n=new WebSocket(t);n.addEventListener("error",()=>{if(this.socket===n&&!c2wOpened)c2wDotTrace("event",this,e,"socket","error")});'],
+    'let e=++this.urlRequest,c2wStage="address",c2wOpened=!1;c2wDotTrace("event",this,e,"address","started");try{let t=await this.getUrl();if(this.stopped||e!==this.urlRequest)return;c2wDotTrace("event",this,e,"address","string"==typeof t&&t.length?"resolved":"missing");c2wStage="socket";c2wDotTrace("event",this,e,"socket","started");let n=c2wDotConnect(this,t);if(n.c2wViaDesktop===!0)c2wDotTrace("event",this,e,"socket","via-desktop");n.addEventListener("error",()=>{if(this.socket===n&&!c2wOpened)c2wDotTrace("event",this,e,"socket","error")});'],
   ['this.socket===n&&(this.retryCount=0,this.shouldReconnect=!0',
     'this.socket===n&&(c2wOpened=!0,c2wDotTrace("event",this,e,"socket","opened"),this.retryCount=0,this.shouldReconnect=!0'],
   ['n.addEventListener("close",()=>{this.socket===n&&(this.socket=null,',
@@ -35,8 +37,8 @@ const hooks = [
     'for(let e of(this.subscribed=!0,c2wDotSubscription(this,"confirmed"),this.offset=r.data.last_offset??t,'],
 ];
 
-// Observe the known Rspack provider in the served copy only. If any anchor
-// changes, leave the entire chunk intact rather than produce a partial trace.
+// Adapt the known Rspack provider in the served copy only. If any anchor
+// changes, leave the entire chunk intact rather than apply a partial change.
 export function instrumentDotDiagnostics(bytes) {
   const source = bytes.toString('utf8');
   const start = source.indexOf(providerStart), end = source.indexOf(providerEnd, start);
@@ -51,7 +53,7 @@ const states = new Map([
   ['collector', new Set(['ready', 'unsupported'])],
   ['provider', new Set(['ready'])],
   ['address', new Set(['started', 'resolved', 'missing', 'failed'])],
-  ['socket', new Set(['started', 'opened', 'error', 'failed', 'closed', 'closed-before-open'])],
+  ['socket', new Set(['started', 'via-desktop', 'opened', 'error', 'failed', 'closed', 'closed-before-open'])],
   ['subscription', new Set(['observed', 'started', 'confirmed', 'invalid-reply', 'interrupted'])],
 ]);
 const eventKeys = new Set(['seq', 'connection', 'attempt', 'stage', 'state', 'ms', 'code']);

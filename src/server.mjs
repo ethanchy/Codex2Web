@@ -22,6 +22,7 @@ import { normalizeRecentConversation, recentInitialRoute } from './recent-conver
 import { fileTreeChunk, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
 import { DotDiagnosticsLog, dotDiagnosticsAsset, dotDiagnosticsChunk, dotDiagnosticsImports, dotDiagnosticsVariant,
   instrumentDotDiagnostics, validateDotDiagnostics } from './dot-diagnostics.mjs';
+import { DotSocketRelays, dotSocketRoute } from './dot-socket.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
@@ -69,6 +70,7 @@ export async function startGateway(options = {}) {
   const lifecycle = options.lifecycle || new AppLifecycle(() => app, { debugPort: options.cdpPort || 9222 });
   const clients = new Map();
   const dotDiagnostics = new DotDiagnosticsLog();
+  const dotRelays = new DotSocketRelays(bridge);
   const history = new DeliveryHistory();
   const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
   if (!Number.isSafeInteger(clientResumeMs) || clientResumeMs < 10) throw new Error('Invalid client resume window');
@@ -175,6 +177,7 @@ export async function startGateway(options = {}) {
   }
   function dispose(id) {
     const client = clients.get(id); if (!client) return;
+    dotRelays.closeClient(id);
     history.clear(client.history);
     clearTimeout(client.timer); const response = client.response; client.response = null; response?.end();
     client.stream?.destroy();
@@ -260,6 +263,8 @@ export async function startGateway(options = {}) {
     } finally { client.pending--; client.pendingBytes -= bytes; }
   }
   bridge.on('event', message => {
+    // Dot frames belong only to the dedicated relay: no broadcasts, replay or diagnostics.
+    if (message.type === 'dot-socket') { dotRelays.receive(message); return; }
     if (message.type === 'recent-conversation') {
       try { void rememberRecentConversation(message.conversation).catch(error => bridge.log('error', `最近会话保存失败：${error.message}`)); }
       catch (error) { bridge.log('error', `最近会话状态无效：${error.message}`); }
@@ -275,7 +280,7 @@ export async function startGateway(options = {}) {
     if (message.clientId) { const client = clients.get(message.clientId); if (client) push(client, message); }
     else for (const client of clients.values()) push(client, message);
   });
-  bridge.on('reset', () => { sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
+  bridge.on('reset', () => { dotRelays.reset(); sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
 
   async function connect() {
     if (bridge.state === 'ready') return;
@@ -330,7 +335,7 @@ export async function startGateway(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-diagnostics.js'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-diagnostics.js', '/dot-socket.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -536,7 +541,12 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           const measureStartup = url.searchParams.get('c2w-timing') === '1';
           const measureDot = relative === 'index.html' && url.searchParams.get('c2w-dot-diagnostics') === '1';
-          const dotMode = measureDot ? (archive.entry('webview/' + dotDiagnosticsChunk) ? 'active' : 'unsupported') : null;
+          const dotAvailable = relative === 'index.html' && Boolean(archive.entry('webview/' + dotDiagnosticsChunk));
+          const dotMode = measureDot ? (dotAvailable ? 'active' : 'unsupported') : null;
+          // Send the signed URL through a protected public connection only.
+          // Permit localhost explicitly for the opt-in diagnostic page.
+          const dotRelay = dotAvailable && (external && url.protocol === 'https:' || local && dotMode === 'active');
+          const adaptDot = dotRelay || dotMode === 'active';
           const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
           const archiveMs = measureStartup ? performance.now() - readAt : 0;
@@ -544,24 +554,25 @@ export async function startGateway(options = {}) {
           const metrics = { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 };
           if (measureStartup) metrics.startup = { desktopCalls: 0, coalescedBatches: 0, gatewayQueueTotalMs: 0, gatewayQueueMaxMs: 0, desktopTotalMs: 0, desktopMaxMs: 0 };
           const client = { id, sessionId: session.id, external, createdAt: performance.now(), response: null, pending: 0, pendingBytes: 0,
-            portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotDiagnostics: Boolean(dotMode), timer: setTimeout(() => dispose(id), 60000) };
+            portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotRelay, dotDiagnostics: Boolean(dotMode), timer: setTimeout(() => dispose(id), 60000) };
           clients.set(id, client);
           const recent = recentConversation;
           const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
-            ...(dotMode ? { dotDiagnostics: dotMode } : {}) }).replaceAll('<', '\\u003c');
+            ...(dotRelay ? { dotRelay: true } : {}), ...(dotMode ? { dotDiagnostics: dotMode } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const imports = { ...(archive.entry('webview/' + fileTreeChunk) ? fileTreeImports(base) : {}),
-            ...(dotMode === 'active' ? dotDiagnosticsImports(base) : {}) };
+            ...(adaptDot ? dotDiagnosticsImports(base) : {}) };
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
-          const preloadMarkup = preloadTags(dotMode === 'active' ? preloads.map(file => file === dotDiagnosticsChunk ? dotDiagnosticsAsset : file) : preloads);
-          const dotScript = dotMode ? `<script src="/dot-diagnostics.js?v=${version}&c=${cacheVersion}"></script>` : '';
+          const preloadMarkup = preloadTags(adaptDot ? preloads.map(file => file === dotDiagnosticsChunk ? dotDiagnosticsAsset : file) : preloads);
+          const dotScript = (dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '') +
+            (dotMode ? `<script src="/dot-diagnostics.js?v=${version}&c=${cacheVersion}"></script>` : '');
           html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
           const packAt = measureStartup ? performance.now() : 0;
@@ -584,10 +595,17 @@ export async function startGateway(options = {}) {
     try {
       const { url } = access(req, external);
       const session = auth.getSession(req);
-      const protocol = `c2w-v1.${session?.csrf}`;
+      const dotSocket = url.pathname === dotSocketRoute;
+      const protocol = `${dotSocket ? 'c2w-dot-v1' : 'c2w-v1'}.${session?.csrf}`;
       const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
-      if (url.pathname !== '/api/socket' || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
+      if ((!dotSocket && url.pathname !== '/api/socket') || !session || req.headers.origin !== url.origin || !protocols.includes(protocol)) throw new Error('Unauthorized socket');
       const client = requireClient(url.searchParams.get('clientId'), session);
+      if (dotSocket) {
+        if (!client.dotRelay || client.external !== external || bridge.state !== 'ready' || !dotRelays.canAttach(client.id)) throw new Error('Unauthorized Dot relay');
+        const peer = upgradeSocket(req, socket, head, protocol);
+        if (peer) dotRelays.attach(client.id, peer, () => clients.get(client.id) === client && auth.getSession(req) === session);
+        return;
+      }
       // A device can return on a new network while the old TCP connection is
       // still open here. Only its authenticated page can replace that socket.
       const previous = client.socket;
