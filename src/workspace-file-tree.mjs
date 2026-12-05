@@ -3,11 +3,10 @@
 export const fileTreeChunk = 'assets/async/265808.d29698a04a.js';
 export const fileTreeVariant = 'workspace-tree-1';
 
-export function fileTreeImportMap(base) {
+export function fileTreeImports(base) {
   const asset = '/' + fileTreeChunk;
   const variant = asset + '?c2w=' + fileTreeVariant;
-  const imports = Object.fromEntries([asset, '/codex/' + fileTreeChunk, base + fileTreeChunk].map(url => [url, variant]));
-  return '<script type="importmap">' + JSON.stringify({ imports }) + '</script>';
+  return Object.fromEntries([asset, '/codex/' + fileTreeChunk, base + fileTreeChunk].map(url => [url, variant]));
 }
 
 export function renderTreeWhileGitLoads(bytes) {

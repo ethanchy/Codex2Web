@@ -231,4 +231,17 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.equal(peer.status, 101);
   await until(() => peer.messages.some(value => value.type === 'connected'));
   assert.equal((await connectSocket(socketUrl, { ...headers, Host: `127.0.0.1:${proxyPort}` })).status, 403);
+
+  const diagnostic = await request('/codex/?c2w-dot-diagnostics=1', { headers: { Cookie: cookie } });
+  const diagnosticConfig = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(diagnostic.body)[1]);
+  assert.equal(diagnosticConfig.dotDiagnostics, 'unsupported');
+  assert.equal((await request('/api/dot-diagnostics', { method: 'POST',
+    headers: { Cookie: cookie, Origin: proxyOrigin, 'X-C2W-CSRF': diagnosticConfig.csrf, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId: diagnosticConfig.clientId,
+      events: [{ seq: 1, connection: 0, attempt: 0, stage: 'collector', state: 'unsupported', ms: 15 }] }),
+  })).status, 204);
+  assert.equal((await request('/api/dot-diagnostics', { headers: { Cookie: cookie } })).status, 403);
+  const localCookie = (await fetch(gateway.address)).headers.get('set-cookie').split(';')[0];
+  const diagnosticLog = await (await fetch(gateway.address + '/api/dot-diagnostics', { headers: { Cookie: localCookie } })).json();
+  assert.deepEqual(diagnosticLog.reports.map(({ source, events }) => [source, events[0].state]), [['external', 'unsupported']]);
 });
