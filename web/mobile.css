@@ -52,6 +52,10 @@ body {
   outline: none;
 }
 
+:is([data-composer-input-layout], [data-rich-text-layout], [data-codex-composer="true"]):has([data-cumberbatch]) {
+  touch-action: manipulation;
+}
+
 [data-c2w-composer-swiping] {
   transform: translateY(var(--c2w-composer-swipe-y, 0));
   opacity: .76;
