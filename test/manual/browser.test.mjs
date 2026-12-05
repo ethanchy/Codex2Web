@@ -89,12 +89,17 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   if (!chrome) { t.skip('No installed browser for protocol conformance test'); return; }
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'integration-'));
-  const fixture = http.createServer((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(desktopHtml); });
+  const linkHost = 'browser-links.example.test';
+  const linkPath = '/current-browser-link';
+  const fixture = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(req.url === linkPath ? '<title>current browser link</title>' : desktopHtml);
+  });
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
   const debugPort = await availablePort();
   let browser, browserOutput = '';
   try {
-    browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(dir, 'profile')}`, `http://127.0.0.1:${fixture.address().port}/fixture-app`], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--no-proxy-server', `--host-resolver-rules=MAP ${linkHost} 127.0.0.1`, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(dir, 'profile')}`, `http://127.0.0.1:${fixture.address().port}/fixture-app`], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     browser.stderr.on('data', data => { browserOutput = (browserOutput + data.toString()).slice(-4096); });
   }
   catch (error) { console.error('BROWSER SPAWN', error); fixture.close(); throw error; }
@@ -621,6 +626,62 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.equal(await client.evaluate('(()=>{const original=window.WebSocket;window.WebSocket=function WrappedSocket(){};return electronBridge.sendMessageFromView({type:"flow-probe",sequence:7}).then(value=>{window.WebSocket=original;return value})})()'), 7, 'later UI constructor instrumentation must not change the gateway connection');
   await client.evaluate('document.querySelector("#send").click()');
   await until(() => client.evaluate('document.querySelector("#output").textContent==="映射消息"'));
+  await t.test('public links open in this browser while local and explicit App targets use the bridge', async () => {
+    const url = `http://${linkHost}:${fixture.address().port}${linkPath}`;
+    const point = await client.evaluate(`(() => {
+      const link = document.createElement('a');
+      link.id = 'fixture-public-link';
+      link.href = ${JSON.stringify(url)};
+      link.textContent = 'Open fixture website';
+      link.style.cssText = 'position:fixed;top:100px;left:40px;z-index:2147483647';
+      link.onclick = event => {
+        event.preventDefault();
+        void electronBridge.sendMessageFromView({ type: 'open-in-browser', url: link.href, source: 'manual', initiator: 'markdown_link_click' });
+      };
+      document.body.append(link);
+      const rect = link.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await client.command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    await client.command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+    const tab = await until(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find(target => target.url === url));
+    const tabClient = await new CdpClient(tab.webSocketDebuggerUrl).connect();
+    try {
+      await until(() => tabClient.evaluate('document.title === "current browser link"'));
+      assert.equal(await tabClient.evaluate('window.opener === null && document.referrer === ""'), true);
+    } finally {
+      tabClient.close();
+      await client.command('Target.closeTarget', { targetId: tab.id }).catch(() => {});
+      await client.command('Page.bringToFront');
+      await client.evaluate('document.querySelector("#fixture-public-link").remove()');
+    }
+    assert.deepEqual(await bridge.client.evaluate('received.filter(value => value.type === "open-in-browser")'), []);
+
+    const browserUrls = ['https://example.com/docs', 'http://8.8.8.8/', 'http://[2606:4700:4700::1111]/'];
+    const desktopLinks = [
+      ...['/local/thread', 'file:///C:/example.txt', `${gateway.address}/codex/index.html`, 'http://localhost.:9400/',
+        'http://127.1:9400/', 'http://10.1.2.3/', 'http://172.31.2.3/', 'http://192.168.1.2/', 'http://100.64.1.2/',
+        'http://169.254.1.2/', 'http://[::1]/', 'http://[fd00::1]/', 'http://[fe80::1]/',
+        'http://[::ffff:192.168.1.2]/', 'http://devbox/', 'http://devbox.local/', 'http://devbox.home.arpa/'].map(url => ({ url })),
+      { url: 'https://example.com/preview', openTarget: 'in-app-browser' },
+      { url: 'https://example.com/login', externalReturnSource: 'fixture-return' },
+      { url: 'https://example.com/tab', targetChromeTabId: 3 },
+      { url: 'https://example.com/automation', source: 'agent' },
+    ];
+    const observed = await client.evaluate(`(async () => {
+      const opened = [], original = window.open;
+      window.open = (...args) => { opened.push(args); return null; };
+      try {
+        for (const message of ${JSON.stringify([...browserUrls.map(url => ({ url })), ...desktopLinks])}) {
+          await electronBridge.sendMessageFromView({ type: 'open-in-browser', source: 'manual', ...message });
+        }
+      } finally { window.open = original; }
+      return opened;
+    })()`);
+    assert.deepEqual(observed, browserUrls.map(url => [url, '_blank', 'noopener,noreferrer']));
+    assert.deepEqual(await bridge.client.evaluate('received.filter(value => value.type === "open-in-browser")'),
+      desktopLinks.map(message => ({ type: 'open-in-browser', source: 'manual', ...message })));
+  });
   assert.deepEqual(await client.evaluate('window.probePort("git")'), { bytes: [1, 2, 255], integer: '777777777777777777' });
   assert.deepEqual(await client.evaluate('window.probePort("app-host")'), { bytes: [1, 2, 255], integer: '777777777777777777' });
   assert.deepEqual(await client.evaluate('window.probeAppHostStartup()'), { ready: true, echo: true });

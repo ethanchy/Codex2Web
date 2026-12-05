@@ -16,6 +16,41 @@
     value(input, base) { try { return base === undefined ? new URL(input) : new URL(input, base); } catch { return null; } } });
   if (typeof URL.canParse !== 'function') Object.defineProperty(URL, 'canParse', { configurable: true, writable: true,
     value(input, base) { try { base === undefined ? new URL(input) : new URL(input, base); return true; } catch { return false; } } });
+
+  function isLocalIpv4(first, second) {
+    return first === 0 || first === 10 || first === 127 ||
+      (first === 100 && second >= 64 && second <= 127) || (first === 169 && second === 254) ||
+      (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+  }
+  function isLocalLinkHost(hostname) {
+    const host = hostname.toLowerCase().replace(/\.$/, '');
+    if (host.startsWith('[')) {
+      const ip = host.slice(1, -1);
+      if (ip === '::' || ip === '::1' || /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(ip)) return true;
+      // URL.hostname canonicalizes an IPv4-mapped address into hex groups.
+      const mapped = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(ip);
+      if (!mapped) return false;
+      const prefix = parseInt(mapped[1], 16);
+      return isLocalIpv4(prefix >> 8, prefix & 255);
+    }
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const [first, second] = host.split('.').map(Number);
+      return isLocalIpv4(first, second);
+    }
+    return !host.includes('.') || /(?:^|\.)(?:localhost|local|lan|internal|home\.arpa)$/.test(host);
+  }
+  function currentBrowserLink(message) {
+    // Handle normal user links while preserving explicit Codex previews,
+    // automation tab targets and flows that have to return to Desktop.
+    if (message?.type !== 'open-in-browser' || typeof message.url !== 'string' ||
+        (message.source != null && message.source !== 'manual') || message.openTarget === 'in-app-browser' ||
+        message.targetChromeTabId != null || message.externalReturnSource != null) return null;
+    const url = URL.parse(message.url, location.href);
+    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+        url.origin === location.origin || isLocalLinkHost(url.hostname)) return null;
+    return url.href;
+  }
+
   let wasmCompatPending = needsLegacyWasmCompat, replayingFileReference = false;
   const wasmCompatReady = (async () => {
     if (!needsLegacyWasmCompat || typeof globalThis.WebAssembly?.compile !== 'function' || typeof globalThis.WebAssembly?.Module !== 'function') return false;
@@ -689,6 +724,16 @@
       return call('sendWorkerMessageFromView', [workerId, value]);
     },
   });
+  if (typeof target.sendMessageFromView === 'function') {
+    const sendToDesktop = target.sendMessageFromView;
+    target.sendMessageFromView = async (message, ...args) => {
+      const href = currentBrowserLink(message);
+      if (!href) return sendToDesktop(message, ...args);
+      // Open synchronously to use the click's browser activation. The App's
+      // link confirmation, if any, has already happened before this message.
+      window.open(href, '_blank', 'noopener,noreferrer');
+    };
+  }
   // Native popup menus belong to the PC, so use the official DOM menu fallback.
   delete target.showContextMenu; delete target.showApplicationMenu;
   window.electronBridge = target;
