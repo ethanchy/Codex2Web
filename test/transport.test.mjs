@@ -15,7 +15,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn) { for (let i = 0; i < 100; i++) { const value = fn(); if (value) return value; await wait(10); } throw new Error('Condition timed out'); }
 async function availablePort() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port; }
 class Bridge extends EventEmitter {
-  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); this.sideChats = []; }
+  constructor() { super(); this.state = 'ready'; this.snapshot = {}; this.diagnostics = []; this.received = []; this.ports = new Map(); this.managers = []; this.workers = new Map(); this.sideChats = []; this.batchInvocations = []; }
   async connect() {}
   log() {}
   async stop() {}
@@ -23,7 +23,11 @@ class Bridge extends EventEmitter {
   async request(operation, args = []) {
     const [client, port, data] = args;
     if (operation === 'bootstrap') return { version: 'fixture', methods: [], synchronousGetters: [], shared: {} };
-    if (operation === 'connect') { await wait(30); this.ports.set(port, client); return true; }
+    if (operation === 'connect') {
+      await (this.connectGate?.port === port ? this.connectGate.ready : wait(30));
+      this.ports.set(port, client);
+      return true;
+    }
     if (operation === 'connectManager') { const [, managerPort, hostId, generation] = args; this.ports.set(managerPort, client); this.managers.push({ client, port: managerPort, hostId, generation }); return true; }
     if (operation === 'subscribeWorker') { this.workers.set(port, client); return true; }
     if (operation === 'unsubscribeWorker') { if (this.workers.get(port) === client) this.workers.delete(port); return true; }
@@ -31,6 +35,13 @@ class Bridge extends EventEmitter {
     if (operation === 'send') {
       if (this.ports.get(port) !== client) throw new Error('Port owner mismatch');
       this.received.push(data); return true;
+    }
+    if (operation === 'sendBatch' || operation === 'sendStartupBatches') {
+      if (this.ports.get(port) !== client) throw new Error('Port owner mismatch');
+      const batches = operation === 'sendStartupBatches' ? data : [data];
+      this.batchInvocations.push(batches.length);
+      this.received.push(...batches.flat());
+      return operation === 'sendStartupBatches' ? { sent: batches.length } : true;
     }
     if (operation === 'call') { await wait(200); return 'slow getter'; }
     return true;
@@ -51,14 +62,17 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
     if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  async function page() {
+  async function page(query = '') {
     const root = await fetch(gateway.address);
     const cookie = root.headers.get('set-cookie').split(';')[0];
-    const html = await (await fetch(`${gateway.address}/codex/index.html`, { headers: { cookie } })).text();
+    const response = await fetch(`${gateway.address}/codex/index.html${query}`, { headers: { cookie } });
+    const html = await response.text();
     const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(html)[1]);
-    return { cfg, cookie, html };
+    return { cfg, cookie, html, timing: response.headers.get('server-timing') };
   }
-  const a = await page(), b = await page();
+  const a = await page('?c2w-timing=1'), b = await page();
+  assert.match(a.timing, /^archive;dur=[\d.]+, bootstrap;dur=[\d.]+, html-pack;dur=[\d.]+$/);
+  assert.equal(b.timing, null);
   assert.ok(a.html.includes('/codex/_v/fixture-hash/'));
   assert.match(a.html, /touch-focus\.js\?v=/);
   assert.match(a.html, /mobile-composer\.js\?v=/);
@@ -82,6 +96,11 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.deepEqual(bridge.received, Array.from({ length: 20 }, (_, i) => i));
   assert.equal(peer.messages.some(value => value.id === 1), false, 'an unrelated slow call must not block outgoing port messages');
   await until(() => peer.messages.some(value => value.id === 22));
+  const diagnosis = await (await fetch(gateway.address + '/api/status', { headers: { cookie: a.cookie } })).json();
+  const timed = diagnosis.performance.filter(client => client.startup);
+  assert.equal(timed.length, 1);
+  assert.ok(timed[0].startup.desktopCalls >= 21);
+  assert.ok(timed[0].startup.gatewayQueueTotalMs >= timed[0].startup.gatewayQueueMaxMs);
   const managerPort = '87654321-4321-4321-4321-cba987654321';
   peer.send({ id: 23, operation: 'connect-manager', portId: managerPort, hostId: 'fixture-host', generation: 7 });
   await until(() => bridge.managers.length === 1);
@@ -147,6 +166,30 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   await until(() => !bridge.ports.has(port));
   assert.equal((await connectSocket(url, headers)).status, 403, 'the resumable client expires after its bounded retention window');
   assert.equal((await fetch(gateway.address + '/api/client-state?clientId=' + a.cfg.clientId, {headers:{cookie:a.cookie}})).status, 410);
+
+  const startup = await page('?c2w-timing=1');
+  const startupPeer = await connectSocket(`${gateway.address}/api/socket?clientId=${startup.cfg.clientId}`, {
+    Cookie: startup.cookie, Origin: gateway.address, 'Sec-WebSocket-Protocol': `c2w-v1.${startup.cfg.csrf}`,
+  });
+  peers.push(startupPeer);
+  const startupPort = '02345678-1234-1234-1234-123456789abc';
+  const connectGate = Promise.withResolvers();
+  bridge.connectGate = { port: startupPort, ready: connectGate.promise };
+  const beforeStartup = bridge.received.length;
+  startupPeer.send({ id: 1, operation: 'connect', portId: startupPort });
+  for (let sequence = 0; sequence < 6; sequence++) {
+    startupPeer.send({ id: sequence + 2, operation: 'send-batch', portId: startupPort, data: [sequence], startupBatch: sequence !== 2 });
+  }
+  startupPeer.send({ type: 'probe' });
+  try { await until(() => startupPeer.messages.some(value => value.type === 'probe-ok')); }
+  finally { connectGate.resolve(); bridge.connectGate = null; }
+  await until(() => startupPeer.messages.some(value => value.id === 7));
+  assert.deepEqual(bridge.batchInvocations, [2, 1, 3]);
+  assert.deepEqual(bridge.received.slice(beforeStartup), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(startupPeer.messages.filter(value => value.type === 'result').map(value => [value.id, value.result]),
+    Array.from({ length: 7 }, (_, i) => [i + 1, true]));
+  const startupStats = await (await fetch(gateway.address + '/api/status', { headers: { cookie: startup.cookie } })).json();
+  assert.ok(startupStats.performance.some(client => client.startup?.desktopCalls === 4 && client.startup.coalescedBatches === 3));
 });
 
 test('external proxy listener authenticates HTTP and WebSocket clients without granting local trust', async t => {

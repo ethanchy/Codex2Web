@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeRecentConversation, recentConversationKey } from '../src/recent-conversation.mjs';
+import { normalizeRecentConversation, recentConversationKey, recentInitialRoute } from '../src/recent-conversation.mjs';
 
 test('recent conversation state keeps only a bounded official route', () => {
   const input = { schema: 99, routeKind: 'local-thread', conversationId: 'thread-1', hostId: null,
@@ -19,5 +19,18 @@ test('recent conversation state rejects unsafe or incomplete routes', () => {
     { routeKind: 'chatgpt-thread', conversationId: 'x', pathname: '/c/x', search: 'bad' },
     { routeKind: 'chatgpt-thread', conversationId: 'x', hostId: '\n', pathname: '/c/x', search: '' }]) {
     assert.throws(() => normalizeRecentConversation(value));
+  }
+});
+
+test('startup routes are limited to the measured build and canonical local threads', () => {
+  const id = '00000000-0000-4000-8000-000000000042';
+  const recent = normalizeRecentConversation({ routeKind: 'local-thread', conversationId: id, pathname: `/local/${id}`,
+    routeTemplate: '/local/:conversationId', search: '' });
+  const fingerprint = '8fe9cbdf8719612fa139';
+  assert.equal(recentInitialRoute(recent, fingerprint), `/local/${id}`);
+  assert.equal(recentInitialRoute(recent, 'another-build'), null);
+  for (const change of [{ hostId: 'remote' }, { search: '?tab=files' }, { routeKind: 'chatgpt-thread' },
+    { routeTemplate: null }, { routeConversationId: 'another-id' }, { pathname: '/settings' }]) {
+    assert.equal(recentInitialRoute({ ...recent, ...change }, fingerprint), null);
   }
 });

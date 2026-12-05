@@ -492,6 +492,50 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await client.command('Emulation.clearDeviceMetricsOverride');
   assert.equal(await client.evaluate('window.opener === null'), true);
   assert.equal(await client.evaluate('window.__C2W_METRICS__.transport'), 'websocket');
+  await t.test('startup combines only adjacent unsent batches for the same port', async () => {
+    await client.evaluate(`(async () => {
+      const loader = document.body.appendChild(document.createElement('div'));
+      loader.className = 'startup-loader';
+      loader.id = 'fixture-startup-loader';
+      window.startupProbeReplies = [[], []];
+      window.startupProbePorts = await Promise.all([0, 1].map(index => new Promise(resolve => {
+        const {port1, port2} = new MessageChannel();
+        port2.onmessage = event => {
+          if (event.data.type === 'host-ready') resolve(port2);
+          else startupProbeReplies[index].push(event.data.sequence);
+        };
+        window.postMessage({type: 'connect-app-host', port: port1}, location.origin, [port1]);
+      })));
+    })()`);
+    const normalRequest = bridge.request;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    bridge.request = async (operation, args) => {
+      if (operation === 'call' && args[2]?.[0]?.batch === 'fixture-startup-gate') await gate;
+      return normalRequest(operation, args);
+    };
+    try {
+      await until(() => client.evaluate('__C2W_METRICS__.pending===0'));
+      // Fill the request window so each probe enters the unsent queue.
+      await client.evaluate("void (window.startupProbeCalls=window.probeCalls(64,'fixture-startup-gate'))");
+      await until(() => client.evaluate('__C2W_METRICS__.pending===64 && __C2W_METRICS__.queued===0'));
+      const requests = await client.evaluate('__C2W_METRICS__.requests');
+      for (const [sequence, [port, expectedQueue]] of [[0, 1], [0, 1], [1, 2], [0, 3], [0, 4]].entries()) {
+        if (sequence === 4) await client.evaluate('document.getElementById("fixture-startup-loader").remove()');
+        await client.evaluate(`startupProbePorts[${port}].postMessage({sequence:${sequence}})`);
+        await until(() => client.evaluate(`__C2W_METRICS__.requests === ${requests + sequence + 1}`));
+        assert.equal(await client.evaluate('__C2W_METRICS__.queued'), expectedQueue);
+      }
+      release();
+      await client.evaluate('startupProbeCalls');
+      await until(() => client.evaluate('startupProbeReplies[0].length===4 && startupProbeReplies[1].length===1'));
+      assert.deepEqual(await client.evaluate('startupProbeReplies'), [[0, 1, 3, 4], [2]]);
+    } finally {
+      release();
+      bridge.request = normalRequest;
+      await client.evaluate('document.getElementById("fixture-startup-loader")?.remove(); startupProbePorts.forEach(port => port.close())');
+    }
+  });
   const startupBurst = await client.evaluate('window.probeBurst(1200)');
   assert.deepEqual(startupBurst.values, Array.from({ length: 1200 }, (_, i) => i));
   const calls = await client.evaluate('window.probeCalls(1200)');

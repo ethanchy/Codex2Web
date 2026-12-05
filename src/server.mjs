@@ -18,8 +18,10 @@ import { DeliveryHistory } from './delivery-history.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
-import { normalizeRecentConversation } from './recent-conversation.mjs';
+import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeChunk, fileTreeVariant, fileTreeImportMap, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { startupPreloads, preloadTags } from './startup-preloads.mjs';
+import { queuePortRequest } from './startup-batches.mjs';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const clientPattern = /^[a-f0-9-]{36}$/;
@@ -194,7 +196,7 @@ export async function startGateway(options = {}) {
     return { enabled: proxyActive, changing: proxyChanging, error: proxyError,
       ...(local ? { origin: proxyConfig.origin, port: proxyConfig.port, target: `127.0.0.1:${proxyConfig.port}` } : {}) };
   }
-  async function native(body, client, bytes = Buffer.byteLength(JSON.stringify(body))) {
+  async function native(body, client, bytes = Buffer.byteLength(JSON.stringify(body)), fromSocket = false) {
     const sideChatOperation = body.operation === 'side-chat-state';
     const sideChatState = sideChatOperation ? normalizeSideChatState(body.state) : null;
     const permitted = { call: ['call', [client.id, body.method, body.args]], connect: ['connect', [client.id, body.portId]],
@@ -212,13 +214,24 @@ export async function startGateway(options = {}) {
     if (body.operation === 'send-batch' && (!Array.isArray(body.data) || !body.data.length || body.data.length > 64)) throw new Error('Invalid message batch');
     client.pending++; client.pendingBytes += bytes; client.metrics.requests++;
     const received = performance.now();
-    const run = async () => {
+    const run = async (command = entry) => {
       if (!clients.has(client.id)) throw new Error('网页连接已关闭，操作未转发。');
       const started = performance.now();
-      client.metrics.lastQueueMs = started - received;
+      const queueMs = started - received;
+      client.metrics.lastQueueMs = queueMs;
       if (Number.isFinite(body.queuedMs)) client.metrics.lastBrowserQueueMs = Math.max(0, Math.min(body.queuedMs, 3600000));
-      try { return await bridge.request(...entry); }
-      finally { client.metrics.lastBridgeMs = performance.now() - started; }
+      try { return await bridge.request(...command); }
+      finally {
+        client.metrics.lastBridgeMs = performance.now() - started;
+        const startup = client.metrics.startup;
+        if (startup && started < client.createdAt + 60000) {
+          startup.desktopCalls++;
+          startup.gatewayQueueTotalMs += queueMs;
+          startup.gatewayQueueMaxMs = Math.max(startup.gatewayQueueMaxMs, queueMs);
+          startup.desktopTotalMs += client.metrics.lastBridgeMs;
+          startup.desktopMaxMs = Math.max(startup.desktopMaxMs, client.metrics.lastBridgeMs);
+        }
+      }
     };
     try {
       if (body.operation === 'call' || workerOperation || sideChatOperation) {
@@ -232,9 +245,14 @@ export async function startGateway(options = {}) {
       let queue = client.portQueues.get(body.portId);
       if (!queue) { queue = { tail: Promise.resolve(), failed: null, pending: 0 }; client.portQueues.set(body.portId, queue); }
       queue.pending++;
-      const result = queue.tail.then(() => { if (queue.failed) throw queue.failed; return run(); });
-      queue.tail = result.catch(error => { queue.failed = error; });
-      try { return await result; }
+      const batch = fromSocket && body.operation === 'send-batch' && body.startupBatch === true && received < client.createdAt + 25000 ? {
+        values: body.data, bytes,
+        dispatchGroup(batches) {
+          if (client.metrics.startup) client.metrics.startup.coalescedBatches += batches.length - 1;
+          return run(['sendStartupBatches', [client.id, body.portId, batches]]);
+        },
+      } : null;
+      try { return await queuePortRequest(queue, run, batch); }
       finally { queue.pending--; if (!queue.pending && client.portQueues.get(body.portId) === queue) client.portQueues.delete(body.portId); }
     } finally { client.pending--; client.pendingBytes -= bytes; }
   }
@@ -274,7 +292,8 @@ export async function startGateway(options = {}) {
         const entry = `webview/${decodeURIComponent(url.pathname.slice(1))}`;
         if (reader.entry(entry)) entries.add(entry);
       }
-      for (const entry of [...entries].slice(0, 6)) {
+      const startupEntries = startupPreloads(fingerprint, reader).map(file => `webview/${file}`);
+      for (const entry of new Set([...entries].slice(0, 6).concat(startupEntries))) {
         if (fingerprint !== app.fingerprint || stopping || generation !== warmGeneration) break;
         for (const encoding of ['gzip', 'br']) {
           if (generation !== warmGeneration || stopping) break;
@@ -497,19 +516,34 @@ export async function startGateway(options = {}) {
         const entry = `webview/${relative}`;
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         if (relative.endsWith('.html')) {
+          const measureStartup = url.searchParams.get('c2w-timing') === '1';
+          const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
+          const archiveMs = measureStartup ? performance.now() - readAt : 0;
           const id = crypto.randomUUID();
-          const client = { id, sessionId: session.id, external, response: null, pending: 0, pendingBytes: 0, portQueues: new Map(), everConnected: false, history: history.create(), metrics: { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 }, timer: setTimeout(() => dispose(id), 60000) }; clients.set(id, client);
-          const snapshot = await bridge.request('bootstrap');
-          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation }).replaceAll('<', '\\u003c');
+          const metrics = { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 };
+          if (measureStartup) metrics.startup = { desktopCalls: 0, coalescedBatches: 0, gatewayQueueTotalMs: 0, gatewayQueueMaxMs: 0, desktopTotalMs: 0, desktopMaxMs: 0 };
+          const client = { id, sessionId: session.id, external, createdAt: performance.now(), response: null, pending: 0, pendingBytes: 0,
+            portQueues: new Map(), everConnected: false, history: history.create(), metrics, timer: setTimeout(() => dispose(id), 60000) };
+          clients.set(id, client);
+          const recent = recentConversation;
+          const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
+          const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
+          const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
+          const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
+          const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
+            ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const treeMap = archive.entry('webview/' + fileTreeChunk) ? fileTreeImportMap(base) : '';
-          html = html.replace('<head>', `<head><base href="${base}">${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
+          const preloadMarkup = relative === 'index.html' ? preloadTags(startupPreloads(app.fingerprint, archive)) : '';
+          html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${treeMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script><script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
+          const packAt = measureStartup ? performance.now() : 0;
           const value = await pack(data, contentEncoding(req.headers['accept-encoding']));
+          const startupHeaders = measureStartup ? { 'Server-Timing': `archive;dur=${archiveMs.toFixed(1)}, bootstrap;dur=${bootstrapMs.toFixed(1)}, html-pack;dur=${(performance.now() - packAt).toFixed(1)}` } : {};
           res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store', 'Content-Length': value.data.length,
-            Vary: 'Accept-Encoding', ...(value.encoding !== 'identity' ? { 'Content-Encoding': value.encoding } : {}) });
+            ...startupHeaders, Vary: 'Accept-Encoding', ...(value.encoding !== 'identity' ? { 'Content-Encoding': value.encoding } : {}) });
           return res.end(value.data);
         }
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
@@ -549,7 +583,7 @@ export async function startGateway(options = {}) {
           if (!body || !Number.isSafeInteger(body.id) || body.id < 1 || body.id <= (client.lastRequestId || 0)) throw new Error('Invalid request');
           client.lastRequestId = body.id;
         } catch { peer.close(1008); return; }
-        void native(body, client, Buffer.byteLength(text)).then(
+        void native(body, client, Buffer.byteLength(text), true).then(
           result => push(client, { type: 'result', id: body.id, result }),
           error => push(client, { type: 'result', id: body.id, error: error.message }));
       });

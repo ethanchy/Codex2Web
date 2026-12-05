@@ -29,7 +29,7 @@ test('bootstrap snapshots only explicitly stable zero-argument getters and leave
   assert.equal(await context.__codex2webAgent.call('fixture', 'isNewFeatureEnabled', []), true);
 });
 
-test('renderer agent relays app-server manager ports and worker subscriptions per client', async () => {
+test('renderer agent relays app-server manager ports and worker subscriptions per client', async t => {
   const emitted = [];
   let workerCallback, unsubscribed = false, managerMetadata;
   const bridge = {
@@ -49,6 +49,7 @@ test('renderer agent relays app-server manager ports and worker subscriptions pe
   });
   const source = fs.readFileSync(new URL('../src/renderer-agent.js', import.meta.url), 'utf8');
   decode(vm.runInContext(source, context));
+  t.after(() => context.__codex2webAgent.stop());
   const portId = '12345678-1234-1234-1234-123456789abc';
   assert.equal(context.__codex2webAgent.connectManager('client-a', portId, 'host-a', 7), true);
   assert.deepEqual(managerMetadata, { hostId: 'host-a', generation: 7 });
@@ -60,5 +61,10 @@ test('renderer agent relays app-server manager ports and worker subscriptions pe
   assert.ok(emitted.some(value => value.type === 'event' && value.clientId === 'client-a' && value.channel === 'codex_desktop:worker:fixture-worker:for-view' && value.args[0].sequence === 2));
   assert.equal(context.__codex2webAgent.unsubscribeWorker('client-a', 'fixture-worker'), true);
   assert.equal(unsubscribed, true);
-  context.__codex2webAgent.stop();
+  const other = context.__codex2webAgent.sendStartupBatches('client-b', portId, [[{ sequence: 3 }], [{ sequence: 4 }]]);
+  assert.equal(other.sent, 0);
+  const partial = context.__codex2webAgent.sendStartupBatches('client-a', portId, [[{ sequence: 5 }], [], [{ sequence: 6 }]]);
+  assert.deepEqual({ ...partial }, { sent: 1, error: 'Invalid message batch' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(emitted.filter(value => value.type === 'port').map(value => value.data.sequence), [1, 5]);
 });

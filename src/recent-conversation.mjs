@@ -1,4 +1,6 @@
 const identifier = /^[^\s/?#\\\x00-\x1f\x7f]{1,256}$/;
+const localThreadUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const initialRouteBuild = '8fe9cbdf8719612fa139';
 
 export function normalizeRecentConversation(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效的最近会话。');
@@ -21,4 +23,14 @@ export function normalizeRecentConversation(value) {
 export function recentConversationKey(value) {
   const normalized = normalizeRecentConversation(value);
   return `${normalized.routeKind}\0${normalized.hostId || ''}\0${normalized.conversationId}`;
+}
+
+export function recentInitialRoute(value, fingerprint) {
+  // The measured Desktop renderer accepts an initial-route meta element.
+  // Only seed the canonical local route; other entries still use the sidebar.
+  if (fingerprint !== initialRouteBuild || value?.routeKind !== 'local-thread' ||
+      (value.hostId != null && value.hostId !== 'local') || value.search || value.routeTemplate !== '/local/:conversationId' ||
+      !localThreadUuid.test(value.conversationId) || value.routeConversationId !== value.conversationId) return null;
+  const route = `/local/${value.conversationId}`;
+  return value.pathname === route ? route : null;
 }

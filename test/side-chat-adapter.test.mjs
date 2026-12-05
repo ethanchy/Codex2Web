@@ -6,7 +6,7 @@ import { PROJECT_ROOT } from '../src/paths.mjs';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('side chat adapter opens a temporary conversation with official tab APIs and publishes later local closure', async () => {
+test('side chat adapter restores and synchronizes tabs without loading unused tab components at startup', { timeout: 5000 }, async () => {
   const routeToken = {}, tabsSignal = {}, activeSignal = {}, openSignal = {};
   let tabs = [], active = null, open = false;
   let rowClicks = 0;
@@ -49,6 +49,7 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     click() { rowClicks++; scope.value = { routeKind: 'local-thread', conversationId: 'parent', routeConversationId: 'parent', clientThreadId: 'local:parent',
       hostId: null, pathname: '/local/parent', routeTemplate: '/local/:conversationId', search: '' }; mutationCallback?.(); } };
   const previous = { document: globalThis.document, MutationObserver: globalThis.MutationObserver };
+  const adapters = [];
   let startupVisible = true, mutationCallback;
   globalThis.document = {
     body: {},
@@ -60,9 +61,11 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     await import(`${pathToFileURL(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js')).href}?test=${Date.now()}`);
     const sent = [];
     const recent = [];
+    const milestones = [];
     const adapter = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: state => sent.push(state),
       recentConversation: { routeKind: 'local-thread', conversationId: 'parent', hostId: null, pathname: '/local/parent', search: '' },
-      onParentChange: value => recent.push(value) });
+      onParentChange: value => recent.push(value), onRecentTiming: name => milestones.push(name) });
+    adapters.push(adapter);
     const state = { schema: 1, parent: { routeKind: 'local-thread', conversationId: 'parent', hostId: null },
       tabs: [{ type: 'side-conversation', key: 'local:local:child', tabId: 'sidechat:child', title: 'Temporary', tabKind: 'sidechat:client-child', durableRoute: null,
         content: { kind: 'side-conversation', clientThreadId: 'client-child', conversationId: 'child', hostId: 'local', persistent: false, durable: null, target: 'right' } }],
@@ -71,10 +74,14 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     await wait(120);
     assert.equal(requireCalls, 0, 'official modules must stay untouched while the startup loader is visible');
     assert.equal(rowClicks, 0);
+    assert.equal(adapter.hasLocalThread('parent'), false);
     assert.equal(tabs.length, 0);
     startupVisible = false; mutationCallback();
     await wait(260);
     assert.equal(rowClicks, 1);
+    assert.deepEqual(milestones, ['sidebarLookupMs', 'sidebarNavigateMs']);
+    assert.equal(adapter.hasLocalThread('parent'), true);
+    assert.equal(adapter.hasLocalThread('unlisted'), false);
     assert.equal(scope.value.conversationId, 'parent');
     assert.equal(scope.value.clientThreadId, 'local:parent');
     assert.equal(scope.value.routeConversationId, 'parent');
@@ -88,7 +95,37 @@ test('side chat adapter opens a temporary conversation with official tab APIs an
     await wait(20);
     assert.equal(sent.at(-1).tabs.length, 0);
     adapter.stop();
+
+    delete fakeRequire.m.zTux;
+    delete fakeRequire.m.tjIF;
+    let sideChunkLoads = 0;
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    fakeRequire.e = async () => {
+      sideChunkLoads++;
+      started.resolve();
+      await finish.promise;
+      fakeRequire.m.zTux = () => {};
+      fakeRequire.m.tjIF = () => {};
+    };
+    const quiet = globalThis.__codex2webInstallSideChatSync({ emitInitial: false });
+    adapters.push(quiet);
+    await wait(140);
+    assert.equal(quiet.inspect().parent?.conversationId, 'parent');
+    assert.equal(sideChunkLoads, 0, 'boot and route tracking need no side tab chunk');
+
+    const superseded = quiet.apply(state);
+    await started.promise;
+    const empty = { ...state, tabs: [], activeKey: null, open: false };
+    const cleared = await quiet.apply(empty);
+    finish.resolve();
+    assert.equal(cleared, true);
+    assert.equal(await superseded, false);
+    assert.equal(tabs.length, 0, 'an older snapshot must not reopen a cleared tab after loading');
+    assert.equal(await quiet.apply(state), true);
+    assert.equal(sideChunkLoads, 1);
+    assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);
   } finally {
+    for (const adapter of adapters) adapter.stop();
     globalThis.document = previous.document;
     globalThis.MutationObserver = previous.MutationObserver;
     delete globalThis.__fakeSideChatRequire;

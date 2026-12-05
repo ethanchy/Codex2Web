@@ -109,6 +109,12 @@
   const pending = new Map();
   const metrics = { transport: 'connecting', requests: 0, pending: 0, queued: 0, peakPending: 0, lastQueueMs: 0, lastRttMs: 0, syncFallbacks: 0, reconnects: 0 };
   Object.defineProperty(window, '__C2W_METRICS__', { value: metrics });
+  const startupTiming = new URLSearchParams(location.search).get('c2w-timing') === '1' ? {
+    bridgeMs: performance.now(), transportMs: null, appHostMs: null, logoShownMs: null, logoGoneMs: null,
+    initialRoute: Boolean(document.querySelector('meta[name="initial-route"]')), sidebarLookupMs: null, sidebarNavigateMs: null,
+    editorMs: null, recentMs: null, readyMs: null, longTasks: 0, longTaskMs: 0, longestTaskMs: 0,
+  } : null;
+  if (startupTiming) metrics.startup = startupTiming;
   let socket, events, socketTimer, reconnectTimer, reconnectAttempt = 0, incoming = Promise.resolve(), requestId = 0, sideChatSync;
   const queuedSideChatStates = [];
   // Both queued requests and sent requests awaiting a result have a replayable
@@ -117,6 +123,9 @@
   metrics.requeuedUnaccepted = 0;
   const socketQueue = [];
   const maxPending = 64, maxQueue = 8192, maxBytes = 16 * 1024 * 1024;
+  const maxPortBatchCount = 64, targetPortBatchBytes = 256 * 1024;
+  const startupTimeoutMs = 25000, startupBatchDelayMs = 12;
+  const startupDeadline = performance.now() + startupTimeoutMs;
   let sending = false, activeSocketItem, drainTimer, socketFailure;
   let socketEstablished = false, pageClosed = false, pageSuspended = false;
   const reconnectWindow = 10 * 60 * 1000;
@@ -129,6 +138,54 @@
     sessionStorage.removeItem(diagnosisKey);
   } catch {}
   metrics.loadCause = loadCause;
+
+  if (startupTiming) observeStartup();
+  function observeStartup() {
+    performance.setResourceTimingBufferSize?.(1000);
+    let logoWasVisible = false, taskObserver;
+    const recordTasks = entries => {
+      for (const entry of entries) {
+        startupTiming.longTasks++;
+        startupTiming.longTaskMs += entry.duration;
+        startupTiming.longestTaskMs = Math.max(startupTiming.longestTaskMs, entry.duration);
+      }
+    };
+    if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
+      taskObserver = new PerformanceObserver(list => recordTasks(list.getEntries()));
+      taskObserver.observe({ type: 'longtask', buffered: true });
+    }
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const logo = Boolean(document.querySelector('.startup-loader'));
+      if (logo) startupTiming.logoShownMs ??= now;
+      if (!logo && logoWasVisible) startupTiming.logoGoneMs = now;
+      logoWasVisible = logo;
+
+      const recent = cfg.recentConversation?.conversationId;
+      const targetReady = !recent || sideChatSync?.inspect?.().parent?.conversationId === recent;
+      if (recent && targetReady) startupTiming.recentMs ??= now;
+      const editor = [...document.querySelectorAll('[data-codex-composer="true"][contenteditable="true"], [data-composer-placement="thread"] textarea:not([disabled]):not([readonly])')]
+        .some(element => element.getClientRects().length && !element.closest('[inert],[aria-hidden="true"]'));
+      if (editor) startupTiming.editorMs ??= now;
+      if (!logo && editor && targetReady) startupTiming.readyMs = now;
+      if (startupTiming.readyMs === null && now < 60000) return;
+
+      const nav = performance.getEntriesByType('navigation')[0];
+      if (nav) {
+        startupTiming.responseStartMs = nav.responseStart;
+        startupTiming.domInteractiveMs = nav.domInteractive;
+        startupTiming.serverTiming = Object.fromEntries(Array.from(nav.serverTiming || [], entry => [entry.name, entry.duration]));
+      }
+      const resources = performance.getEntriesByType('resource').filter(entry => entry.name.startsWith(location.origin + '/'));
+      startupTiming.resourceCount = resources.length;
+      startupTiming.transferredBytes = resources.reduce((total, entry) => total + entry.transferSize, 0);
+      if (taskObserver) {
+        recordTasks(taskObserver.takeRecords());
+        taskObserver.disconnect();
+      }
+      clearInterval(timer);
+    }, 50);
+  }
 
   let checkingReload = false, reloadTimer;
   async function reloadWhenVisible() {
@@ -189,6 +246,7 @@
     }
     if (message.resumeKey) resumeKey = message.resumeKey;
     if (resumed) metrics.reconnects++;
+    if (startupTiming) startupTiming.transportMs ??= performance.now();
     connected = true; firstConnection = false; socketFailure = '';
     reconnectAttempt = 0; clearTimeout(reconnectTimer); reconnectTimer = null;
     for (const item of pending.values()) armResultTimeout(item);
@@ -286,6 +344,10 @@
       }
     } finally { activeSocketItem = null; sending = false; scheduleSocket(); }
   }
+  function workspaceStarting() {
+    return !metrics.reconnects && performance.now() < startupDeadline &&
+      (document.readyState === 'loading' || Boolean(document.querySelector('.startup-loader')));
+  }
   function enqueueSocket(body, queued, priority = false) {
     if (socketFailure || socket?.readyState !== NativeSocket.OPEN) return Promise.reject(transportError(socketFailure || '实时连接已断开，请重新连接。'));
     const bytes = new Blob([JSON.stringify(body)]).size + 64; // room for id and queuedMs on the wire
@@ -293,27 +355,36 @@
       failSocket('发送数据积压，请检查网络后重新连接。'); socket.close();
       return Promise.reject(new Error(socketFailure));
     }
-    return new Promise((resolve, reject) => {
-      // IDs are assigned when an item actually reaches the wire. A manager
-      // item may move ahead of unsent normal work, while reconnect watermarks
-      // must still describe one contiguous send order.
-      const item = { id: null, body, payload: null, bytes, queued, priority, resolve, reject };
-      armQueueTimeout(item);
-      if (priority) {
-        // App-server manager traffic carries lazy workspace services such as
-        // the file tree. Keep its connect and port messages ordered with each
-        // other, but do not leave them behind hundreds of startup RPCs.
-        // Compression can yield while drainSocket owns the head item. Never
-        // insert in front of that in-flight queue slot.
-        let index = activeSocketItem === socketQueue[0] ? 1 : 0;
-        // A reconnect can put previously sent, unaccepted items back at the
-        // front with their original IDs. They must remain ahead of all new
-        // work so the accepted watermark stays contiguous.
-        while (index < socketQueue.length && (socketQueue[index].id !== null || socketQueue[index].priority)) index++;
-        socketQueue.splice(index, 0, item);
-      } else socketQueue.push(item);
-      outgoingBytes += bytes; queueMetrics(); scheduleSocket();
+    const tail = socketQueue.at(-1);
+    // During startup, combine adjacent batches already waiting for the same
+    // port. An unnumbered item is still mutable and can share its receipt.
+    if (body.operation === 'send-batch' && !priority && tail?.id === null && !tail.priority &&
+        tail.body.operation === 'send-batch' && tail.body.portId === body.portId &&
+        tail.body.data.length + body.data.length <= maxPortBatchCount && tail.bytes + bytes <= targetPortBatchBytes &&
+        workspaceStarting()) {
+      tail.body.data.push(...body.data);
+      tail.bytes += bytes;
+      outgoingBytes += bytes;
+      return tail.result;
+    }
+
+    // IDs are assigned when an item reaches the wire so the reconnect
+    // watermark describes the actual send order.
+    const item = { id: null, body, payload: null, bytes, queued, priority };
+    item.result = new Promise((resolve, reject) => {
+      item.resolve = resolve;
+      item.reject = reject;
     });
+    armQueueTimeout(item);
+    if (priority) {
+      // Keep manager traffic ahead of unsent normal work while preserving
+      // any active compression and the original IDs of replayed requests.
+      let index = activeSocketItem === socketQueue[0] ? 1 : 0;
+      while (index < socketQueue.length && (socketQueue[index].id !== null || socketQueue[index].priority)) index++;
+      socketQueue.splice(index, 0, item);
+    } else socketQueue.push(item);
+    outgoingBytes += bytes; queueMetrics(); scheduleSocket();
+    return item.result;
   }
 
   function showNotice(message, reconnect = false) {
@@ -384,12 +455,13 @@
       try {
         if (!connected) await waitUntilConnected();
         if (metrics.transport !== 'websocket') await nativeReady;
+        const startupBatch = !priority && metrics.transport === 'websocket' && workspaceStarting();
         while (entry.batch.length && !pageClosed && ports.has(id)) {
           const values = [];
           let bytes = 0;
           do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
-          while (entry.batch.length && values.length < 64 && bytes < 256 * 1024);
-          const result = request({ operation: 'send-batch', portId: id, data: values }, true, priority);
+          while (entry.batch.length && values.length < maxPortBatchCount && bytes < targetPortBatchBytes);
+          const result = request({ operation: 'send-batch', portId: id, data: values, ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
           if (metrics.transport === 'websocket') void result.catch(failed);
           else await result;
         }
@@ -408,7 +480,15 @@
         entry.bytes += bytes;
         if (entry.bytes > maxBytes || entry.batch.length >= maxQueue) throw new Error('消息积压，请检查网络后重新连接。');
         entry.batch.push({ data, bytes });
-        if (!entry.flushing && !entry.timer) entry.timer = setTimeout(() => void flush(), metrics.transport === 'websocket' ? 0 : 4);
+        if (!entry.flushing && !entry.timer) {
+          let delay = 4;
+          if (metrics.transport === 'websocket') {
+            // Give startup bursts time to form larger batches while earlier
+            // requests are being processed. Keep priority traffic immediate.
+            delay = !priority && pending.size >= 8 && workspaceStarting() ? startupBatchDelayMs : 0;
+          }
+          entry.timer = setTimeout(() => void flush(), delay);
+        }
       }).catch(failed);
     });
     port.start();
@@ -542,6 +622,7 @@
     // Register before native startup messages arrive. HTTP waits for its connect
     // acknowledgement; WebSocket sends rely on the gateway's per-port order.
     const manager = event.data.type === 'codex_desktop:connect-app-server-manager';
+    if (startupTiming && !manager) startupTiming.appHostMs ??= performance.now();
     const nativeReady = manager ?
       request({ operation: 'connect-manager', portId: id, hostId: event.data.hostId, generation: event.data.generation }, true, true) :
       request({ operation: 'connect', portId: id });
@@ -615,6 +696,7 @@
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
   sideChatSync = globalThis.__codex2webInstallSideChatSync?.({
     source: 'browser', emitInitial: false, recentConversation: cfg.recentConversation,
+    onRecentTiming: startupTiming ? phase => { startupTiming[phase] ??= performance.now(); } : undefined,
     send: state => request({ operation: 'side-chat-state', state }),
     onParentChange: conversation => fetch('/api/recent-conversation', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },
       body: JSON.stringify({ clientId: cfg.clientId, conversation }) }).then(async response => { if (!response.ok) throw new Error((await response.json()).error || '最近会话保存失败'); }),
@@ -1010,7 +1092,7 @@
     if (!root?.querySelector('.startup-loader')) return;
     const startupTimer = setTimeout(() => {
       if (root.querySelector('.startup-loader')) showNotice('已连接 App，但官方界面仍未完成初始化。可点击“网关”查看连接诊断，或重新加载网页；无需退出桌面 App。', true);
-    }, 25000);
+    }, startupTimeoutMs);
     const observer = new MutationObserver(() => {
       if (!root.querySelector('.startup-loader')) { clearTimeout(startupTimer); observer.disconnect(); }
     });
