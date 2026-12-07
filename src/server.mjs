@@ -368,7 +368,8 @@ export async function startGateway(options = {}) {
           const bytes = await archive.readAsync(entry);
           return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
         }, encoding);
-        const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
+        // Rspack's async CSS uses a bare content hash instead of name.hash.
+        const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative) || /^assets\/async\/[a-f0-9]{12}\.css$/i.test(relative);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
       }
       if (url.pathname === '/api/storage' && req.method === 'GET') {

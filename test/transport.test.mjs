@@ -55,7 +55,8 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   const dir = fs.mkdtempSync(path.join(work, 'transport-'));
   const asarPath = path.join(dir, 'app.asar');
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
-    'webview/assets/style.css': 'body{color:red}', 'webview/assets/123456.abcdef1234.js': 'globalThis.fixtureAsset=true;' });
+    'webview/assets/style.css': 'body{color:red}', 'webview/assets/async/1fb245946cf5.css': 'body{color:green}',
+    'webview/assets/123456.abcdef1234.js': 'globalThis.fixtureAsset=true;' });
   const bridge = new Bridge();
   const gateway = await startGateway({ port: 0, bridge, clientResumeMs: 100, settingsFile: path.join(dir, 'settings.json'), metadataFile: path.join(dir, 'gateway.json'), app: { asarPath, version: 'fixture', fingerprint: 'fixture-hash' } });
   const peers = [];
@@ -145,6 +146,11 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.equal(rootAsset.status, 200);
   assert.equal(await rootAsset.text(), 'globalThis.fixtureAsset=true;');
   assert.match(rootAsset.headers.get('cache-control'), /immutable/);
+  const stylesheet = await fetch(`${gateway.address}/assets/async/1fb245946cf5.css`, { headers: { Cookie: a.cookie } });
+  assert.match(stylesheet.headers.get('cache-control'), /immutable/);
+  assert.equal(await stylesheet.text(), 'body{color:green}');
+  const unversioned = await fetch(`${gateway.address}/assets/style.css`, { headers: { Cookie: a.cookie } });
+  assert.match(unversioned.headers.get('cache-control'), /no-cache/);
   assert.equal((await fetch(rootAssetUrl)).status, 401, 'root asset compatibility route remains private');
   assert.equal((await fetch(`${gateway.address}/assets/%5c..%5cpackage.json`, { headers: { Cookie: a.cookie } })).status, 403);
   assert.equal(bridge.ports.has(port), true, 'a disconnected mobile client keeps its native ports during the resume window');
