@@ -368,7 +368,8 @@ export async function startGateway(options = {}) {
           const bytes = await archive.readAsync(entry);
           return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
         }, encoding);
-        const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative);
+        // Rspack's async CSS uses a bare content hash instead of name.hash.
+        const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative) || /^assets\/async\/[a-f0-9]{12}\.css$/i.test(relative);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache');
       }
       if (url.pathname === '/api/storage' && req.method === 'GET') {
@@ -539,6 +540,7 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
+            ...(app.fingerprint === '81c9403b9a9f9becaeed' ? { startupBatchUntilComposer: true } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)

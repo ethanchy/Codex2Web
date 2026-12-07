@@ -591,20 +591,28 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       await client.evaluate("void (window.startupProbeCalls=window.probeCalls(64,'fixture-startup-gate'))");
       await until(() => client.evaluate('__C2W_METRICS__.pending===64 && __C2W_METRICS__.queued===0'));
       const requests = await client.evaluate('__C2W_METRICS__.requests');
-      for (const [sequence, [port, expectedQueue]] of [[0, 1], [0, 1], [1, 2], [0, 3], [0, 4]].entries()) {
-        if (sequence === 4) await client.evaluate('document.getElementById("fixture-startup-loader").remove()');
+      for (const [sequence, [port, expectedQueue]] of [[0, 1], [0, 1], [1, 2], [0, 3], [0, 3], [0, 4]].entries()) {
+        if (sequence === 4) await client.evaluate('window.__C2W_CONFIG__.startupBatchUntilComposer=true;document.getElementById("fixture-startup-loader").remove()');
+        if (sequence === 5) {
+          await client.evaluate(`(() => {
+            const editor = document.body.appendChild(document.createElement('div'));
+            editor.id = 'fixture-startup-editor'; editor.contentEditable = 'true'; editor.dataset.codexComposer = 'true';
+            editor.style.cssText = 'width:100px;height:30px';
+          })()`);
+          await wait(130);
+        }
         await client.evaluate(`startupProbePorts[${port}].postMessage({sequence:${sequence}})`);
         await until(() => client.evaluate(`__C2W_METRICS__.requests === ${requests + sequence + 1}`));
         assert.equal(await client.evaluate('__C2W_METRICS__.queued'), expectedQueue);
       }
       release();
       await client.evaluate('startupProbeCalls');
-      await until(() => client.evaluate('startupProbeReplies[0].length===4 && startupProbeReplies[1].length===1'));
-      assert.deepEqual(await client.evaluate('startupProbeReplies'), [[0, 1, 3, 4], [2]]);
+      await until(() => client.evaluate('startupProbeReplies[0].length===5 && startupProbeReplies[1].length===1'));
+      assert.deepEqual(await client.evaluate('startupProbeReplies'), [[0, 1, 3, 4, 5], [2]]);
     } finally {
       release();
       bridge.request = normalRequest;
-      await client.evaluate('document.getElementById("fixture-startup-loader")?.remove(); startupProbePorts.forEach(port => port.close())');
+      await client.evaluate('delete window.__C2W_CONFIG__.startupBatchUntilComposer;document.getElementById("fixture-startup-loader")?.remove();document.getElementById("fixture-startup-editor")?.remove();startupProbePorts.forEach(port => port.close())');
     }
   });
   const startupBurst = await client.evaluate('window.probeBurst(1200)');

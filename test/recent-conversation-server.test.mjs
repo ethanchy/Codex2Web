@@ -26,7 +26,7 @@ test('gateway persists one global recent conversation across clients and restart
   const asarPath = path.join(dir, 'app.asar');
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>' });
   const options = { port: 0, dataRoot: dir, settingsFile: path.join(dir, 'settings.json'), metadataFile: path.join(dir, 'gateway.json'),
-    recentConversationFile: path.join(dir, 'recent.json'), app: { asarPath, version: 'fixture', fingerprint: '8fe9cbdf8719612fa139' },
+    recentConversationFile: path.join(dir, 'recent.json'), app: { asarPath, version: 'fixture', fingerprint: '81c9403b9a9f9becaeed' },
     lifecycle: { status: async () => ({ available: true, running: true }), start: async () => ({ state: 'ready' }) } };
   const bridge = new ReadyBridge();
   let gateway = await startGateway({ ...options, bridge });
@@ -46,6 +46,7 @@ test('gateway persists one global recent conversation across clients and restart
   };
   const first = await open();
   assert.equal(first.config.recentConversation, null);
+  assert.equal(first.config.startupBatchUntilComposer, true);
   const id = '00000000-0000-4000-8000-000000000042';
   const conversation = { routeKind: 'local-thread', conversationId: id, hostId: null, pathname: `/local/${id}`,
     routeTemplate: '/local/:conversationId', search: '' };

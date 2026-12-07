@@ -16,3 +16,13 @@ test('startup preloads reuse existing resource URLs within the matching build an
   assert.equal(preloadTags(files), `<link rel="preload" as="script" href="/${script}"><link rel="preload" as="style" href="/${style}">`);
   assert.deepEqual(startupPreloads('another-build', archive), []);
 });
+
+test('the updated Desktop build preloads its own measured JS and stylesheet only', () => {
+  const files = ['assets/async/710843.f4148803f3.js', 'assets/async/1fb245946cf5.css',
+    'assets/async/766965.5c9c8179e0.js', 'assets/async/938697.dc954367ad.js'];
+  const archive = { entry: name => files.some(file => `webview/${file}` === name) && { size: 1024 } };
+  assert.deepEqual(startupPreloads('81c9403b9a9f9becaeed', archive), files);
+  assert.deepEqual(startupPreloads('8fe9cbdf8719612fa139', archive), []);
+  assert.deepEqual(startupPreloads('unknown-build', archive), []);
+  assert.deepEqual(startupPreloads('81c9403b9a9f9becaeed', { entry: name => name === `webview/${files[1]}` && { size: 1024 } }), [files[1]]);
+});

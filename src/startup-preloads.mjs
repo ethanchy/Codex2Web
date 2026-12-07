@@ -7,6 +7,14 @@ const preloads = new Map([
     'assets/async/992878.a005cf454b.js',
     'assets/async/334728.54c7a8a753.js',
   ]],
+  // Desktop 26.1201.41126: the common UI chunk gates the App Host handshake;
+  // the async stylesheet is requested in the same startup wave.
+  ['81c9403b9a9f9becaeed', [
+    'assets/async/710843.f4148803f3.js',
+    'assets/async/1fb245946cf5.css',
+    'assets/async/766965.5c9c8179e0.js',
+    'assets/async/938697.dc954367ad.js',
+  ]],
 ]);
 
 export function startupPreloads(fingerprint, archive) {
