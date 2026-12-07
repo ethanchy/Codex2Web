@@ -14,6 +14,7 @@ const preloads = new Map([
     'assets/async/1fb245946cf5.css',
   ]],
 ]);
+const modulePreloads = new Set(['assets/async/710843.f4148803f3.js']);
 
 export function startupPreloads(fingerprint, archive) {
   const files = [];
@@ -29,5 +30,7 @@ export function startupPreloads(fingerprint, archive) {
 
 export function preloadTags(files) {
   // These paths match the original absolute script and stylesheet requests.
-  return files.map(file => `<link rel="preload" as="${file.endsWith('.css') ? 'style' : 'script'}" href="/${file}">`).join('');
+  return files.map(file => modulePreloads.has(file)
+    ? `<link rel="modulepreload" href="/${file}">`
+    : `<link rel="preload" as="${file.endsWith('.css') ? 'style' : 'script'}" href="/${file}">`).join('');
 }
