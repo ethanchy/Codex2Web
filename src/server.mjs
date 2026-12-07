@@ -540,6 +540,7 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
+            ...(app.fingerprint === '81c9403b9a9f9becaeed' ? { startupBatchUntilComposer: true } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)

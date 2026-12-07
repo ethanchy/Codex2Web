@@ -1,6 +1,7 @@
 (() => {
   const schema = 1;
   const retryChunks = [518418, 117392, 522926, 768444];
+  const currentRouteChunk = '766965.5c9c8179e0.js';
   const skipKeys = new Set(['SideChatTab', 'retrySetup', '__proto__', 'prototype', 'constructor']);
 
   function copy(value, depth = 0, seen = new WeakSet()) {
@@ -50,10 +51,10 @@
     const report = error => { status.error = String(error?.message || error).slice(0, 500); options.report?.(status.error); };
 
     const registered = (require, ids) => ids.every(id => typeof require.m?.[id] === 'function' || Boolean(require.c?.[id]?.exports));
-    async function loadBundledModules(require, read) {
+    async function loadBundledModules(require, read, chunks = retryChunks) {
       const ready = read();
       if (ready) return ready;
-      for (const chunk of retryChunks) {
+      for (const chunk of chunks) {
         try {
           await require.e(chunk);
           const loaded = read();
@@ -70,16 +71,21 @@
         try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
       }
       if (!require) throw new Error('Official UI module loader is unavailable');
-      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']))) throw new Error('Official thread panel modules are unavailable');
+      // On the measured updated build, core and optional tab creators are
+      // separate chunks. Keep the old lookup for unrecognised runtimes.
+      const currentBuild = require.u?.(766965)?.split('/').at(-1) === currentRouteChunk;
+      const coreChunks = currentBuild ? [710843, 766965] : retryChunks;
+      const tabChunks = currentBuild ? [117392, 768444] : retryChunks;
+      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']), coreChunks)) throw new Error('Official thread panel modules are unavailable');
       const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
       const panel = threadPanel.A0('right');
       if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
-      runtime = { require, threadPanel, routeToken, shell, panel };
+      runtime = { require, threadPanel, routeToken, shell, panel, tabChunks };
       status.available = true; status.error = '';
       return runtime;
     }
 
-    function loadTabFactory({ require }) {
+    function loadTabFactory({ require, tabChunks }) {
       // Reading the current route and observing existing tabs only needs the
       // panel controller. Load the renderer for a tab when we must create it.
       if (!tabFactoryPromise) tabFactoryPromise = (async () => {
@@ -88,7 +94,7 @@
           const type = require('zTux').sideChatTabType;
           const component = require('tjIF').LocalConversationSideChatTab;
           return type && typeof component === 'function' ? { type, component } : null;
-        });
+        }, tabChunks);
         if (!factory) throw new Error('Official side chat modules are unavailable');
         return factory;
       })().catch(error => { tabFactoryPromise = null; throw error; });
@@ -97,11 +103,20 @@
 
     function scopeFrom(element, routeToken) {
       const key = Object.getOwnPropertyNames(element || {}).find(name => name.startsWith('__reactFiber$'));
+      const matches = candidate => candidate?.scope === routeToken && candidate?.node?.token === routeToken &&
+        typeof candidate.get === 'function' && typeof candidate.set === 'function' && typeof candidate.watch === 'function';
       for (let fiber = key ? element[key] : null, depth = 0; fiber && depth < 140; fiber = fiber.return, depth++) {
+        const contextValue = fiber.memoizedProps?.value;
+        if (matches(contextValue)) return contextValue;
         for (let hook = fiber.memoizedState, index = 0; hook && index < 256; hook = hook.next, index++) {
-          for (const candidate of [hook.memoizedState, hook.memoizedState?.current]) {
-            if (candidate?.scope === routeToken && candidate?.node?.token === routeToken &&
-                typeof candidate.get === 'function' && typeof candidate.set === 'function' && typeof candidate.watch === 'function') return candidate;
+          const value = hook.memoizedState;
+          if (matches(value)) return value;
+          if (matches(value?.current)) return value.current;
+          // The updated Desktop stores route scope in a memo tuple. Do not
+          // accept the query scopes or other objects in neighbouring hooks.
+          if (Array.isArray(value)) {
+            if (matches(value[0])) return value[0];
+            if (matches(value[1])) return value[1];
           }
         }
       }

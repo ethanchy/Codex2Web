@@ -96,22 +96,29 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     assert.equal(sent.at(-1).tabs.length, 0);
     adapter.stop();
 
+    const otherScope = { ...scope, scope: {}, node: { token: {} }, value: { ...scope.value, conversationId: 'wrong' } };
+    element.__reactFiber$fixture.memoizedState.memoizedState = [otherScope, scope];
+    fakeRequire.u = id => id === 766965 ? 'assets/async/766965.5c9c8179e0.js' : undefined;
+    delete fakeRequire.m.tSEg;
     delete fakeRequire.m.zTux;
     delete fakeRequire.m.tjIF;
-    let sideChunkLoads = 0;
+    const chunks = [];
     const started = Promise.withResolvers(), finish = Promise.withResolvers();
-    fakeRequire.e = async () => {
-      sideChunkLoads++;
-      started.resolve();
-      await finish.promise;
-      fakeRequire.m.zTux = () => {};
-      fakeRequire.m.tjIF = () => {};
+    fakeRequire.e = async id => {
+      chunks.push(id);
+      if (id === 766965) fakeRequire.m.tSEg = () => {};
+      if (id === 117392) {
+        started.resolve();
+        await finish.promise;
+        fakeRequire.m.zTux = () => {};
+      }
+      if (id === 768444) fakeRequire.m.tjIF = () => {};
     };
     const quiet = globalThis.__codex2webInstallSideChatSync({ emitInitial: false });
     adapters.push(quiet);
     await wait(140);
     assert.equal(quiet.inspect().parent?.conversationId, 'parent');
-    assert.equal(sideChunkLoads, 0, 'boot and route tracking need no side tab chunk');
+    assert.deepEqual(chunks, [710843, 766965], 'the new route binds from a tuple, without importing tab creators');
 
     const superseded = quiet.apply(state);
     await started.promise;
@@ -122,7 +129,7 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     assert.equal(await superseded, false);
     assert.equal(tabs.length, 0, 'an older snapshot must not reopen a cleared tab after loading');
     assert.equal(await quiet.apply(state), true);
-    assert.equal(sideChunkLoads, 1);
+    assert.deepEqual(chunks, [710843, 766965, 117392, 768444]);
     assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);
   } finally {
     for (const adapter of adapters) adapter.stop();

@@ -161,6 +161,7 @@
   const maxPortBatchCount = 64, targetPortBatchBytes = 256 * 1024;
   const startupTimeoutMs = 25000, startupBatchDelayMs = 12;
   const startupDeadline = performance.now() + startupTimeoutMs;
+  let startupComposerSeen = false, nextComposerCheck = 0;
   let sending = false, activeSocketItem, drainTimer, socketFailure;
   let socketEstablished = false, pageClosed = false, pageSuspended = false;
   const reconnectWindow = 10 * 60 * 1000;
@@ -175,6 +176,10 @@
   metrics.loadCause = loadCause;
 
   if (startupTiming) observeStartup();
+  function visibleStartupComposer() {
+    return [...document.querySelectorAll('[data-codex-composer="true"][contenteditable="true"], [data-composer-placement="thread"] textarea:not([disabled]):not([readonly])')]
+      .some(element => element.getClientRects().length && !element.closest('[inert],[aria-hidden="true"],[data-app-shell-active-page="false"]'));
+  }
   function observeStartup() {
     performance.setResourceTimingBufferSize?.(1000);
     let logoWasVisible = false, taskObserver;
@@ -199,8 +204,7 @@
       const recent = cfg.recentConversation?.conversationId;
       const targetReady = !recent || sideChatSync?.inspect?.().parent?.conversationId === recent;
       if (recent && targetReady) startupTiming.recentMs ??= now;
-      const editor = [...document.querySelectorAll('[data-codex-composer="true"][contenteditable="true"], [data-composer-placement="thread"] textarea:not([disabled]):not([readonly])')]
-        .some(element => element.getClientRects().length && !element.closest('[inert],[aria-hidden="true"]'));
+      const editor = visibleStartupComposer();
       if (editor) startupTiming.editorMs ??= now;
       if (!logo && editor && targetReady) startupTiming.readyMs = now;
       if (startupTiming.readyMs === null && now < 60000) return;
@@ -380,8 +384,17 @@
     } finally { activeSocketItem = null; sending = false; scheduleSocket(); }
   }
   function workspaceStarting() {
-    return !metrics.reconnects && performance.now() < startupDeadline &&
-      (document.readyState === 'loading' || Boolean(document.querySelector('.startup-loader')));
+    const now = performance.now();
+    if (metrics.reconnects || now >= startupDeadline) return false;
+    if (document.readyState === 'loading' || document.querySelector('.startup-loader')) return true;
+    if (!cfg.startupBatchUntilComposer || startupComposerSeen) return false;
+    // The updated shell can remove its logo before the composer even mounts.
+    // Sample layout rather than probing it on every MessagePort request.
+    if (now >= nextComposerCheck) {
+      nextComposerCheck = now + 100;
+      startupComposerSeen = visibleStartupComposer();
+    }
+    return !startupComposerSeen;
   }
   function enqueueSocket(body, queued, priority = false) {
     if (socketFailure || socket?.readyState !== NativeSocket.OPEN) return Promise.reject(transportError(socketFailure || '实时连接已断开，请重新连接。'));
