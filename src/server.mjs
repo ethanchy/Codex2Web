@@ -20,7 +20,7 @@ import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeChunk, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
-import { DotSocketRelays, dotSocketAsset, dotSocketChunk, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
+import { DotSocketRelays, dotSocketAsset, dotSocketChunkFor, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
@@ -362,7 +362,7 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
         const treeVariant = relative === fileTreeChunk && url.searchParams.get('c2w') === fileTreeVariant;
-        const dotVariant = relative === dotSocketChunk && url.searchParams.get('c2w') === dotSocketVariant;
+        const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === dotSocketChunkFor(app.fingerprint, archive);
         const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
@@ -525,7 +525,8 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           const measureStartup = url.searchParams.get('c2w-timing') === '1';
           // Relay the signed URL only over the existing HTTPS external entry.
-          const dotRelay = relative === 'index.html' && external && url.protocol === 'https:' && Boolean(archive.entry('webview/' + dotSocketChunk));
+          const dotChunk = relative === 'index.html' && external && url.protocol === 'https:' ? dotSocketChunkFor(app.fingerprint, archive) : null;
+          const dotRelay = Boolean(dotChunk);
           const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
           const archiveMs = measureStartup ? performance.now() - readAt : 0;
@@ -547,10 +548,10 @@ export async function startGateway(options = {}) {
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const imports = { ...(archive.entry('webview/' + fileTreeChunk) ? fileTreeImports(base) : {}),
-            ...(dotRelay ? dotSocketImports(base) : {}) };
+            ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
-          const preloadMarkup = preloadTags(dotRelay ? preloads.map(file => file === dotSocketChunk ? dotSocketAsset : file) : preloads);
+          const preloadMarkup = preloadTags(dotRelay ? preloads.map(file => file === dotChunk ? dotSocketAsset(dotChunk) : file) : preloads);
           const dotScript = dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '';
           html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
