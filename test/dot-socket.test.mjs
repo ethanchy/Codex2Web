@@ -2,10 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { dotSocketPath, relayDotSocketAsset } from '../src/dot-socket.mjs';
+import { dotSocketAsset, dotSocketChunkFor, dotSocketImports, dotSocketPath, relayDotSocketAsset } from '../src/dot-socket.mjs';
 
 const path = '/p29/ws/user/fixture-scope?verify=fixture';
 const address = 'wss://ws.chatgpt.com' + path;
+
+test('Dot relay assets are selected by verified fingerprint and actual archive entry', () => {
+  const previous = 'assets/async/400187.2ef54b8a93.js', current = 'assets/async/710843.f4148803f3.js';
+  const previousApp = '8fe9cbdf8719612fa139', currentApp = '81c9403b9a9f9becaeed';
+  const archive = { entry: name => [previous, current].some(file => name === `webview/${file}`) };
+  assert.equal(dotSocketChunkFor(previousApp, archive), previous);
+  assert.equal(dotSocketChunkFor(currentApp, archive), current);
+  assert.equal(dotSocketChunkFor('unverified', archive), null);
+  assert.equal(dotSocketChunkFor(currentApp, { entry: name => name === `webview/${previous}` }), null);
+  const base = `/codex/_v/${currentApp}/_cache/1/`;
+  const variant = '/' + dotSocketAsset(current);
+  assert.deepEqual(dotSocketImports(base, current), { ['/' + current]: variant, ['/codex/' + current]: variant, [base + current]: variant });
+});
 
 test('Dot asset patch preserves the original provider when an anchor changes', () => {
   const lookup = 'getTopic(e){let t=this.topics.get(e);return t}';

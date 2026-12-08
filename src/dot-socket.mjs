@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto';
 
 export const dotSocketRoute = '/api/dot-socket';
-export const dotSocketChunk = 'assets/async/400187.2ef54b8a93.js';
-export const dotSocketVariant = 'dot-relay-3';
-export const dotSocketAsset = `${dotSocketChunk}?c2w=${dotSocketVariant}`;
+export const dotSocketVariant = 'dot-relay-4';
+const dotSocketChunks = new Map([
+  ['8fe9cbdf8719612fa139', 'assets/async/400187.2ef54b8a93.js'], // Desktop 26.1123.101703
+  ['81c9403b9a9f9becaeed', 'assets/async/710843.f4148803f3.js'], // Desktop 26.1201.41126
+]);
 
-export function dotSocketImports(base) {
-  const asset = '/' + dotSocketChunk;
-  return Object.fromEntries([asset, '/codex/' + dotSocketChunk, base + dotSocketChunk].map(url => [url, '/' + dotSocketAsset]));
+export function dotSocketChunkFor(fingerprint, archive) {
+  const chunk = dotSocketChunks.get(fingerprint);
+  return chunk && archive.entry('webview/' + chunk) ? chunk : null;
+}
+
+export const dotSocketAsset = chunk => `${chunk}?c2w=${dotSocketVariant}`;
+
+export function dotSocketImports(base, chunk) {
+  const asset = '/' + dotSocketAsset(chunk);
+  return Object.fromEntries(['/' + chunk, '/codex/' + chunk, base + chunk].map(url => [url, asset]));
 }
 
 const providerStart = 'BCjz:(function(e,t,n){';
