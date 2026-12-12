@@ -558,6 +558,13 @@ export async function startGateway(options = {}) {
           const imports = { ...(treeChunk ? fileTreeImports(base, treeChunk) : {}),
             ...(themeChunk && themeChunk !== dotChunk ? workspaceThemeImports(base, themeChunk) : {}),
             ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
+          // The Desktop loader also creates a modulepreload link from this
+          // meta tag after load. A link does not consult the import map.
+          if (themeChunk) {
+            const primary = '/' + themeChunk;
+            html = html.replace(`<meta name="codex-primary-runtime-preload" content="${primary}">`,
+              `<meta name="codex-primary-runtime-preload" content="${imports[primary]}">`);
+          }
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
           const preloadMarkup = preloadTags(preloads.map(file => imports['/' + file]?.slice(1) ?? file));

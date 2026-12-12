@@ -212,7 +212,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const dotVariantAsset = dotSocketAsset(dotSocketChunk);
   const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};' +
     'export const themes=' + themeFixture + ';';
-  writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
+  writeAsar(asarPath, { 'webview/index.html': `<html><head><meta name="codex-primary-runtime-preload" content="/${dotSocketChunk}"></head><body>fixture</body></html>`,
     ['webview/' + dotSocketChunk]: provider, ['webview/' + previousDotSocketChunk]: provider,
     ['webview/' + fileTreeChunk]: 'fixture tree' });
   const settingsFile = path.join(dir, 'settings.json');
@@ -259,6 +259,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.equal(imports['/' + previousDotSocketChunk], undefined);
   assert.match(imports['/' + fileTreeChunk], /workspace-tree-1$/);
   assert.ok(page.body.includes(`href="/${dotVariantAsset}"`));
+  assert.ok(page.body.includes(`name="codex-primary-runtime-preload" content="/${dotVariantAsset}"`));
   assert.ok(!page.body.includes(`href="/${dotSocketChunk}"`));
   assert.equal((await request('/' + dotSocketChunk, { headers: { Cookie: cookie } })).body, provider);
   assert.equal((await request('/' + dotSocketAsset(previousDotSocketChunk), { headers: { Cookie: cookie } })).body, provider);
@@ -273,6 +274,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const localAsset = '/' + dotSocketChunk + '?c2w=' + themeVariant;
   const localImports = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(localHtml)[1]).imports;
   assert.equal(localImports['/' + dotSocketChunk], localAsset);
+  assert.ok(localHtml.includes(`name="codex-primary-runtime-preload" content="${localAsset}"`));
   assert.ok(localHtml.includes(`href="${localAsset}"`));
   assert.ok(!localHtml.includes(`href="/${dotSocketChunk}"`));
   const themed = await fetch(gateway.address + localAsset, { headers: { Cookie: localCookie } });
