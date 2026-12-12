@@ -15,6 +15,13 @@ const preloads = new Map([
     'assets/async/766965.5c9c8179e0.js',
     'assets/async/938697.dc954367ad.js',
   ]],
+  // Desktop 26.1209.22210, measured on a clean browser profile.
+  ['04d37431e2ee593292e3', [
+    'assets/async/448563.6989a96064.js',
+    'assets/async/6b01a35fad9b.css',
+    'assets/async/897228.23e5da3446.js',
+    'assets/async/925098.bb78be93a0.js',
+  ]],
 ]);
 
 export function startupPreloads(fingerprint, archive) {

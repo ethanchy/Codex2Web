@@ -13,6 +13,9 @@ test('Dot relay assets are selected by verified fingerprint and actual archive e
   const archive = { entry: name => [previous, current].some(file => name === `webview/${file}`) };
   assert.equal(dotSocketChunkFor(previousApp, archive), previous);
   assert.equal(dotSocketChunkFor(currentApp, archive), current);
+  const latest = 'assets/async/448563.6989a96064.js';
+  assert.equal(dotSocketChunkFor('04d37431e2ee593292e3', { entry: name => name === 'webview/' + latest }), latest);
+  assert.equal(dotSocketChunkFor('04d37431e2ee593292e3', archive), null);
   assert.equal(dotSocketChunkFor('unverified', archive), null);
   assert.equal(dotSocketChunkFor(currentApp, { entry: name => name === `webview/${previous}` }), null);
   const base = `/codex/_v/${currentApp}/_cache/1/`;
@@ -27,7 +30,10 @@ test('Dot asset patch preserves the original provider when an anchor changes', (
   assert.match(patched, /c2wDotTransports\.add\(this\.socket\)/);
   assert.match(patched, /let n=c2wConnectDot\(this,t\);this\.socket=n,n\.addEventListener\("open"/);
   assert.ok(bytes.equals(Buffer.from(source)));
-  for (const incompatible of [source.replace(lookup, ''), source.replace(lookup, lookup.repeat(2)), 'export const other = true;']) {
+  const updated = source.replace('Kwur:', 'Gm6g:');
+  assert.match(relayDotSocketAsset(Buffer.from(updated)).toString('utf8'), /c2wConnectDot\(this,t\)/);
+  for (const incompatible of [source.replace(lookup, ''), source.replace(lookup, lookup.repeat(2)), 'export const other = true;',
+    source.replace('Kwur:', 'Test:(function(e,t,n){}),Kwur:')]) {
     const input = Buffer.from(incompatible);
     assert.equal(relayDotSocketAsset(input), input);
   }

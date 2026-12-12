@@ -26,3 +26,15 @@ test('the updated Desktop build preloads its own measured JS and stylesheet only
   assert.deepEqual(startupPreloads('unknown-build', archive), []);
   assert.deepEqual(startupPreloads('81c9403b9a9f9becaeed', { entry: name => name === `webview/${files[1]}` && { size: 1024 } }), [files[1]]);
 });
+
+test('26.1209 preloads all four measured assets within the original byte limit', () => {
+  const entries = new Map([
+    ['webview/assets/async/448563.6989a96064.js', 8827960],
+    ['webview/assets/async/6b01a35fad9b.css', 1677833],
+    ['webview/assets/async/897228.23e5da3446.js', 2487679],
+    ['webview/assets/async/925098.bb78be93a0.js', 1850738],
+  ]);
+  const archive = { entry: name => entries.has(name) && { size: entries.get(name) } };
+  assert.deepEqual(startupPreloads('04d37431e2ee593292e3', archive), [...entries.keys()].map(k => k.slice(8)));
+  assert.deepEqual(startupPreloads('81c9403b9a9f9becaeed', archive), []);
+});

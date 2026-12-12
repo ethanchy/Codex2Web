@@ -131,6 +131,55 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     assert.equal(await quiet.apply(state), true);
     assert.deepEqual(chunks, [710843, 766965, 117392, 768444]);
     assert.equal(tabs[0].props.content.SideChatTab, LocalConversationSideChatTab);
+    quiet.stop();
+
+    // Desktop 26.1209 split the right panel and dropped the target parameter.
+    tabs = []; active = null; open = false; chunks.length = 0;
+    const commands = [];
+    modules.ZU27 = { It: panel };
+    modules.XXJV = {
+      Xr(current, id, options) {
+        assert.equal(current, scope);
+        assert.equal(options.focusArea, 'right-panel');
+        commands.push(['activate', id]);
+        return threadPanel.activateThreadPanelTab(current, 'right', id);
+      },
+      W3(current) {
+        assert.equal(current, scope);
+        assert.equal(arguments.length, 1);
+        commands.push(['hide']);
+        threadPanel.W3();
+      },
+    };
+    fakeRequire.u = id => ({ 448563: 'assets/async/448563.6989a96064.js', 897228: 'assets/async/897228.23e5da3446.js' })[id];
+    for (const key of ['tSEg', 'zTux', 'tjIF']) delete fakeRequire.m[key];
+    fakeRequire.e = async id => {
+      chunks.push(id);
+      const key = ({ 448563: 'ZU27', 897228: 'tSEg', 117392: 'zTux', 768444: 'tjIF' })[id];
+      if (key) fakeRequire.m[key] = () => {};
+    };
+    const updated = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: value => sent.push(value),
+      recentConversation: { routeKind: 'local-thread', conversationId: 'parent' }, onParentChange: value => recent.push(value) });
+    adapters.push(updated);
+    await wait(160);
+    assert.equal(updated.inspect().bound, true);
+    assert.equal(updated.inspect().parent?.conversationId, 'parent');
+    assert.equal(rowClicks, 1, 'already on the correct thread, no fallback navigation');
+    assert.deepEqual(chunks, [448563, 897228]);
+    assert.equal(await updated.apply(state), true);
+    assert.equal(active.tabId, 'sidechat:child');
+    assert.deepEqual(chunks, [448563, 897228, 117392, 768444]);
+    assert.equal(await updated.apply({ ...state, open: false }), true);
+    assert.deepEqual(commands, [['activate', 'sidechat:child'], ['hide']]);
+    const work = { type: 'work-side-conversation', key: 'work:fixture:workchild', tabId: 'work-tab', title: 'Fixture',
+      content: { kind: 'work-side-conversation', sideChat: { accountId: 'fixture', conversationId: 'workchild', clientThreadId: 'client-work' } } };
+    assert.equal(await updated.apply({ ...state, tabs: [work], activeKey: work.key }), true);
+    assert.equal(active.tabId, 'work-tab');
+    assert.equal(tabs.length, 1);
+    panel.closeTab(scope, 'work-tab');
+    await wait(20);
+    assert.equal(sent.at(-1).tabs.length, 0);
+    assert.equal(updated.inspect().error, '');
   } finally {
     for (const adapter of adapters) adapter.stop();
     globalThis.document = previous.document;
