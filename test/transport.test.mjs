@@ -9,6 +9,8 @@ import { startGateway } from '../src/server.mjs';
 import { Auth } from '../src/auth.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
 import { dotSocketAsset } from '../src/dot-socket.mjs';
+import { themeVariant } from '../src/workspace-theme.mjs';
+import { themeFixture } from './helpers/theme-fixture.mjs';
 import { writeAsar } from './helpers/asar-fixture.mjs';
 import { connectSocket } from './helpers/socket-client.mjs';
 
@@ -208,7 +210,8 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const previousDotSocketChunk = 'assets/async/710843.f4148803f3.js';
   const fileTreeChunk = 'assets/async/231582.066d5ab801.js';
   const dotVariantAsset = dotSocketAsset(dotSocketChunk);
-  const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};';
+  const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};' +
+    'export const themes=' + themeFixture + ';';
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
     ['webview/' + dotSocketChunk]: provider, ['webview/' + previousDotSocketChunk]: provider,
     ['webview/' + fileTreeChunk]: 'fixture tree' });
@@ -262,10 +265,21 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const patched = await request('/' + dotVariantAsset, { headers: { Cookie: cookie } });
   assert.equal(patched.status, 200);
   assert.match(patched.body, /let n=c2wConnectDot\(this,t\)/);
+  assert.match(patched.body, /window\.electronBridge\.subscribeToSystemThemeVariant/);
+  assert.ok(!page.body.includes('?c2w=' + themeVariant), 'no duplicate theme-only import on the relay page');
   const localCookie = (await fetch(gateway.address)).headers.get('set-cookie').split(';')[0];
   const localHtml = await (await fetch(gateway.address + '/codex/', { headers: { Cookie: localCookie } })).text();
   assert.doesNotMatch(localHtml, /"dotRelay":true|dot-socket\.js/);
-  assert.ok(localHtml.includes(`href="/${dotSocketChunk}"`));
+  const localAsset = '/' + dotSocketChunk + '?c2w=' + themeVariant;
+  const localImports = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(localHtml)[1]).imports;
+  assert.equal(localImports['/' + dotSocketChunk], localAsset);
+  assert.ok(localHtml.includes(`href="${localAsset}"`));
+  assert.ok(!localHtml.includes(`href="/${dotSocketChunk}"`));
+  const themed = await fetch(gateway.address + localAsset, { headers: { Cookie: localCookie } });
+  const localSource = await themed.text();
+  assert.match(localSource, /window\.electronBridge\.getSystemThemeVariant/);
+  assert.doesNotMatch(localSource, /c2wConnectDot/);
+  assert.notEqual(themed.headers.get('etag'), patched.headers.etag);
   const socketUrl = `http://127.0.0.1:${proxyPort}/api/socket?clientId=${cfg.clientId}`;
   const headers = { Host: 'external.example:60237', Cookie: cookie, Origin: proxyOrigin, 'Sec-WebSocket-Protocol': `c2w-v1.${cfg.csrf}` };
   const peer = await connectSocket(socketUrl, headers); peers.push(peer);

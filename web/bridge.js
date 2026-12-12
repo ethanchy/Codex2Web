@@ -692,6 +692,8 @@
     return entry;
   }
 
+  const browserScheme = matchMedia('(prefers-color-scheme: dark)');
+  const getBrowserTheme = () => browserScheme.matches ? 'dark' : 'light';
   const target = {};
   for (const method of snapshot.methods || []) target[method] = (...args) => call(method, args);
   for (const method of snapshot.synchronousGetters || []) target[method] = (...args) => syncCall(method, args);
@@ -703,7 +705,7 @@
     getBuildFlavor: () => snapshot.flavor,
     getDesktopUserAgent: () => `Codex Desktop/${cfg.appVersion} (Windows NT 10.0; x64)`,
     getInitialSidebarBootstrap: () => snapshot.sidebar,
-    getSystemThemeVariant: () => matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    getSystemThemeVariant: getBrowserTheme,
     getSharedObjectSnapshotValue: key => {
       if (!(key in shared)) shared[key] = syncCall('getSharedObjectSnapshotValue', [key]);
       return shared[key];
@@ -714,8 +716,9 @@
     isDeviceCheckSupported: () => false,
     isIntelMacBuild: () => false,
     subscribeToSystemThemeVariant: fn => {
-      const query = matchMedia('(prefers-color-scheme: dark)'); const changed = () => fn(query.matches ? 'dark' : 'light');
-      query.addEventListener('change', changed); return () => query.removeEventListener('change', changed);
+      const changed = () => fn(getBrowserTheme());
+      browserScheme.addEventListener('change', changed);
+      return () => browserScheme.removeEventListener('change', changed);
     },
     subscribeToWorkerMessages: (workerId, fn) => {
       const channel = `codex_desktop:worker:${workerId}:for-view`;

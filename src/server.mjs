@@ -20,7 +20,8 @@ import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeChunkFor, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
-import { DotSocketRelays, dotSocketAsset, dotSocketChunkFor, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
+import { DotSocketRelays, dotSocketChunkFor, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
+import { themeVariant, workspaceThemeChunk, workspaceThemeImports, useBrowserTheme } from './workspace-theme.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
@@ -363,10 +364,15 @@ export async function startGateway(options = {}) {
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
         const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === fileTreeChunkFor(app.fingerprint, archive);
         const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === dotSocketChunkFor(app.fingerprint, archive);
-        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : '');
+        // On 26.1209 the theme hook and Dot provider share the same bundle.
+        // Keep a single module identity in both the import map and preloads.
+        const themed = (dotVariant || url.searchParams.get('c2w') === themeVariant) && relative === workspaceThemeChunk(app.fingerprint, archive);
+        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : themed ? ':' + themeVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
-          return treeVariant ? renderTreeWhileGitLoads(bytes, relative) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
+          if (treeVariant) return renderTreeWhileGitLoads(bytes, relative);
+          const source = themed ? useBrowserTheme(bytes) : bytes;
+          return dotVariant ? relayDotSocketAsset(source) : source;
         }, encoding);
         // Rspack's async CSS uses a bare content hash instead of name.hash.
         const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative) || /^assets\/async\/[a-f0-9]{12}\.css$/i.test(relative);
@@ -548,11 +554,13 @@ export async function startGateway(options = {}) {
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
           const treeChunk = fileTreeChunkFor(app.fingerprint, archive);
+          const themeChunk = relative === 'index.html' ? workspaceThemeChunk(app.fingerprint, archive) : null;
           const imports = { ...(treeChunk ? fileTreeImports(base, treeChunk) : {}),
+            ...(themeChunk && themeChunk !== dotChunk ? workspaceThemeImports(base, themeChunk) : {}),
             ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
-          const preloadMarkup = preloadTags(dotRelay ? preloads.map(file => file === dotChunk ? dotSocketAsset(dotChunk) : file) : preloads);
+          const preloadMarkup = preloadTags(preloads.map(file => imports['/' + file]?.slice(1) ?? file));
           const dotScript = dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '';
           html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
           data = Buffer.from(html);
