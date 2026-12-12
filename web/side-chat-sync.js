@@ -1,7 +1,8 @@
 (() => {
   const schema = 1;
   const retryChunks = [518418, 117392, 522926, 768444];
-  const currentRouteChunk = '766965.5c9c8179e0.js';
+  const routeChunk1201 = '766965.5c9c8179e0.js';
+  const routeChunk1209 = '897228.23e5da3446.js';
   const skipKeys = new Set(['SideChatTab', 'retrySetup', '__proto__', 'prototype', 'constructor']);
 
   function copy(value, depth = 0, seen = new WeakSet()) {
@@ -73,14 +74,25 @@
       if (!require) throw new Error('Official UI module loader is unavailable');
       // On the measured updated build, core and optional tab creators are
       // separate chunks. Keep the old lookup for unrecognised runtimes.
-      const currentBuild = require.u?.(766965)?.split('/').at(-1) === currentRouteChunk;
-      const coreChunks = currentBuild ? [710843, 766965] : retryChunks;
-      const tabChunks = currentBuild ? [117392, 768444] : retryChunks;
-      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']), coreChunks)) throw new Error('Official thread panel modules are unavailable');
+      const splitPanel = require.u?.(897228)?.split('/').at(-1) === routeChunk1209 &&
+        require.u?.(448563)?.split('/').at(-1) === '448563.6989a96064.js';
+      const previousBuild = require.u?.(766965)?.split('/').at(-1) === routeChunk1201;
+      const coreChunks = splitPanel ? [448563, 897228] : previousBuild ? [710843, 766965] : retryChunks;
+      const tabChunks = splitPanel || previousBuild ? [117392, 768444] : retryChunks;
+      const core = ['XXJV', 'tSEg', 'QcW8'];
+      if (splitPanel) core.push('ZU27');
+      if (!await loadBundledModules(require, () => registered(require, core), coreChunks)) throw new Error('Official thread panel modules are unavailable');
       const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
-      const panel = threadPanel.A0('right');
-      if (!panel?.tabs$ || !panel?.openTab || !routeToken) throw new Error('Official thread panel controller is unavailable');
-      runtime = { require, threadPanel, routeToken, shell, panel, tabChunks };
+      // 26.1209 exposes one right-panel controller and drops the target
+      // argument from both commands. Use the original scope and tab signals.
+      const panel = splitPanel ? require('ZU27').It : threadPanel.A0?.('right');
+      const activate = splitPanel ? threadPanel.Xr : threadPanel.activateThreadPanelTab;
+      if (!panel?.tabs$ || !panel.activeTab$ || !panel.openTab || !panel.closeTab || !routeToken || !shell.yN ||
+          typeof activate !== 'function' || typeof threadPanel.W3 !== 'function') throw new Error('Official thread panel controller is unavailable');
+      const activateTab = (scope, id) => splitPanel ? activate(scope, id, { focusArea: 'right-panel' })
+        : activate(scope, 'right', id, { focusArea: 'right-panel' });
+      const hidePanel = scope => splitPanel ? threadPanel.W3(scope) : threadPanel.W3(scope, 'right');
+      runtime = { require, routeToken, shell, panel, tabChunks, activateTab, hidePanel };
       status.available = true; status.error = '';
       return runtime;
     }
@@ -250,10 +262,10 @@
         for (const item of local) if (!remoteKeys.has(item.wire.key)) rt.panel.closeTab(scope, item.tab.tabId, { recordCloseUndo: false });
         const refreshed = scope.get(rt.panel.tabs$).map(tab => ({ tab, wire: serializeTab(tab) })).filter(item => item.wire);
         const active = refreshed.find(item => item.wire.key === state.activeKey);
-        if (active && state.open) rt.threadPanel.activateThreadPanelTab(scope, 'right', active.tab.tabId, { focusArea: 'right-panel' });
+        if (active && state.open) rt.activateTab(scope, active.tab.tabId);
         else if (!state.open) {
           const localActive = serializeTab(scope.get(rt.panel.activeTab$));
-          if (localActive) rt.threadPanel.W3(scope, 'right');
+          if (localActive) rt.hidePanel(scope);
         }
         const finalState = snapshot(scope, scope.get(rt.panel.tabs$), scope.get(rt.panel.activeTab$), scope.get(rt.shell.yN));
         lastHash = finalState ? JSON.stringify(finalState) : JSON.stringify(state);
