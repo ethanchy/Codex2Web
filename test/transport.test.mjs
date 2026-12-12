@@ -9,7 +9,6 @@ import { startGateway } from '../src/server.mjs';
 import { Auth } from '../src/auth.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
 import { dotSocketAsset } from '../src/dot-socket.mjs';
-import { fileTreeChunk } from '../src/workspace-file-tree.mjs';
 import { writeAsar } from './helpers/asar-fixture.mjs';
 import { connectSocket } from './helpers/socket-client.mjs';
 
@@ -205,10 +204,11 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'proxy-transport-'));
   const asarPath = path.join(dir, 'app.asar');
-  const dotSocketChunk = 'assets/async/710843.f4148803f3.js';
-  const previousDotSocketChunk = 'assets/async/400187.2ef54b8a93.js';
+  const dotSocketChunk = 'assets/async/448563.6989a96064.js';
+  const previousDotSocketChunk = 'assets/async/710843.f4148803f3.js';
+  const fileTreeChunk = 'assets/async/231582.066d5ab801.js';
   const dotVariantAsset = dotSocketAsset(dotSocketChunk);
-  const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Kwur:(function(e,t,n){})};';
+  const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};';
   writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>',
     ['webview/' + dotSocketChunk]: provider, ['webview/' + previousDotSocketChunk]: provider,
     ['webview/' + fileTreeChunk]: 'fixture tree' });
@@ -226,7 +226,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
     return requestNative(operation, args);
   };
   const gateway = await startGateway({ port: 0, bridge, settingsFile, metadataFile: path.join(dir, 'gateway.json'),
-    proxy: { enabled: true, origin: proxyOrigin, port: proxyPort }, app: { asarPath, version: 'fixture', fingerprint: '81c9403b9a9f9becaeed' } });
+    proxy: { enabled: true, origin: proxyOrigin, port: proxyPort }, app: { asarPath, version: 'fixture', fingerprint: '04d37431e2ee593292e3' } });
   const peers = [];
   t.after(async () => {
     peers.forEach(peer => peer.close()); await gateway.stop();

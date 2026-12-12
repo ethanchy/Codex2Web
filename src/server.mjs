@@ -19,7 +19,7 @@ import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
-import { fileTreeChunk, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { fileTreeChunkFor, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
 import { DotSocketRelays, dotSocketAsset, dotSocketChunkFor, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
 import { startupPreloads, preloadTags } from './startup-preloads.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
@@ -361,12 +361,12 @@ export async function startGateway(options = {}) {
         const entry = `webview/${relative}`;
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
-        const treeVariant = relative === fileTreeChunk && url.searchParams.get('c2w') === fileTreeVariant;
+        const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === fileTreeChunkFor(app.fingerprint, archive);
         const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === dotSocketChunkFor(app.fingerprint, archive);
         const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
-          return treeVariant ? renderTreeWhileGitLoads(bytes) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
+          return treeVariant ? renderTreeWhileGitLoads(bytes, relative) : dotVariant ? relayDotSocketAsset(bytes) : bytes;
         }, encoding);
         // Rspack's async CSS uses a bare content hash instead of name.hash.
         const hashed = /\.[a-f0-9]{8,}\.[^/]+$/i.test(relative) || /^assets\/async\/[a-f0-9]{12}\.css$/i.test(relative);
@@ -541,13 +541,14 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
-            ...(app.fingerprint === '81c9403b9a9f9becaeed' ? { startupBatchUntilComposer: true } : {}),
+            ...(['81c9403b9a9f9becaeed', '04d37431e2ee593292e3'].includes(app.fingerprint) ? { startupBatchUntilComposer: true } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
-          const imports = { ...(archive.entry('webview/' + fileTreeChunk) ? fileTreeImports(base) : {}),
+          const treeChunk = fileTreeChunkFor(app.fingerprint, archive);
+          const imports = { ...(treeChunk ? fileTreeImports(base, treeChunk) : {}),
             ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
           const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];

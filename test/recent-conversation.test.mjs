@@ -27,7 +27,7 @@ test('startup routes are limited to measured builds and canonical local threads'
   const recent = normalizeRecentConversation({ routeKind: 'local-thread', conversationId: id, pathname: `/local/${id}`,
     routeTemplate: '/local/:conversationId', search: '' });
   assert.equal(recentInitialRoute(recent, 'another-build'), null);
-  for (const fingerprint of ['8fe9cbdf8719612fa139', '81c9403b9a9f9becaeed']) {
+  for (const fingerprint of ['8fe9cbdf8719612fa139', '81c9403b9a9f9becaeed', '04d37431e2ee593292e3']) {
     assert.equal(recentInitialRoute(recent, fingerprint), `/local/${id}`);
     for (const change of [{ hostId: 'remote' }, { search: '?tab=files' }, { routeKind: 'chatgpt-thread' },
       { routeTemplate: null }, { routeConversationId: 'another-id' }, { pathname: '/settings' }]) {

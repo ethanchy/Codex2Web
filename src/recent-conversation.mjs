@@ -1,6 +1,6 @@
 const identifier = /^[^\s/?#\\\x00-\x1f\x7f]{1,256}$/;
 const localThreadUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const initialRouteBuilds = new Set(['8fe9cbdf8719612fa139', '81c9403b9a9f9becaeed']);
+const initialRouteBuilds = new Set(['8fe9cbdf8719612fa139', '81c9403b9a9f9becaeed', '04d37431e2ee593292e3']);
 
 export function normalizeRecentConversation(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效的最近会话。');
