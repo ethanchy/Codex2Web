@@ -5,6 +5,7 @@ export const dotSocketVariant = 'dot-relay-4';
 const dotSocketChunks = new Map([
   ['8fe9cbdf8719612fa139', 'assets/async/400187.2ef54b8a93.js'], // Desktop 26.1123.101703
   ['81c9403b9a9f9becaeed', 'assets/async/710843.f4148803f3.js'], // Desktop 26.1201.41126
+  ['04d37431e2ee593292e3', 'assets/async/448563.6989a96064.js'], // Desktop 26.1209.22210
 ]);
 
 export function dotSocketChunkFor(fingerprint, archive) {
@@ -20,7 +21,7 @@ export function dotSocketImports(base, chunk) {
 }
 
 const providerStart = 'BCjz:(function(e,t,n){';
-const providerEnd = '}),Kwur:(function(e,t,n){';
+const providerEnds = ['}),Kwur:(function(e,t,n){', '}),Gm6g:(function(e,t,n){'];
 const providerShim = `
     const c2wDotTransports = new WeakSet;
     function c2wConnectDot(transport, url) {
@@ -40,12 +41,18 @@ const anchors = [
 // Adapt only the known served PubSub provider. Do not touch its handshake
 // callbacks, retries, subscription acknowledgements, or the installed archive.
 export function relayDotSocketAsset(bytes) {
-  const start = bytes.indexOf(providerStart), end = bytes.indexOf(providerEnd, start);
-  if (start < 0 || end <= start || bytes.lastIndexOf(providerStart) !== start) return bytes;
-  let provider = bytes.toString('utf8', start, end);
+  const start = bytes.indexOf(providerStart);
+  if (start < 0 || bytes.lastIndexOf(providerStart) !== start) return bytes;
+  // The module immediately after BCjz changed in Desktop 26.1209. Never
+  // extend the patch into other modules to find a later matching boundary.
+  const fragment = bytes.toString('utf8', start, start + 32 * 1024);
+  const boundary = fragment.match(/\}\),[\w$]{4}:\(function\(e,t,n\)\{/);
+  if (!boundary || !providerEnds.includes(boundary[0])) return bytes;
+  let provider = fragment.slice(0, boundary.index);
+  const providerEnd = start + Buffer.byteLength(provider);
   if (!anchors.every(([anchor]) => provider.includes(anchor) && provider.indexOf(anchor) === provider.lastIndexOf(anchor))) return bytes;
   for (const [anchor, replacement] of anchors) provider = provider.replace(anchor, () => replacement);
-  return Buffer.concat([bytes.subarray(0, start), Buffer.from(provider.replace(providerStart, providerStart + providerShim)), bytes.subarray(end)]);
+  return Buffer.concat([bytes.subarray(0, start), Buffer.from(provider.replace(providerStart, providerStart + providerShim)), bytes.subarray(providerEnd)]);
 }
 
 const maxMessage = 1024 * 1024;
