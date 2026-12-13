@@ -17,7 +17,7 @@ export function fileTreeImports(base, chunk = fileTreeChunk) {
 
 export function renderTreeWhileGitLoads(bytes, chunk = fileTreeChunk) {
   const source = bytes.toString('utf8');
-  if (chunk === comparisonTreeChunk) {
+  if (chunk !== fileTreeChunk) {
     // 26.1209 moved the loading gate into lvap. Its null state already
     // renders the official directory view; undefined means Git is pending.
     const anchor = 'let d=void 0===u?p:u;if(void 0===d||void 0===u&&h?.showChanges&&null!=h.comparisonTarget&&null!=d&&!tr(d.comparison,h.comparisonTarget))return null;';

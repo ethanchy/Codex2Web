@@ -25,9 +25,13 @@ const preloads = new Map([
 ]);
 
 export function startupPreloads(fingerprint, archive) {
+  return boundedPreloads(preloads.get(fingerprint) || [], archive);
+}
+
+export function boundedPreloads(candidates, archive) {
   const files = [];
   let bytes = 0;
-  for (const relative of preloads.get(fingerprint) || []) {
+  for (const relative of new Set(candidates)) {
     const entry = archive.entry(`webview/${relative}`);
     if (!entry || !Number.isSafeInteger(entry.size) || entry.size < 1 || bytes + entry.size > 16 * 1024 * 1024) continue;
     files.push(relative);

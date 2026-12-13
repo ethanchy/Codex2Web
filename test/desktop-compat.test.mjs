@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { resolveDesktopProfile, profileStatus } from '../src/desktop-compat.mjs';
+import { recentInitialRoute } from '../src/recent-conversation.mjs';
+import { PROJECT_ROOT } from '../src/paths.mjs';
+import { startGateway } from '../src/server.mjs';
+import { writeAsar } from './helpers/asar-fixture.mjs';
+import { themeFixture } from './helpers/theme-fixture.mjs';
+
+const id = '00000000-0000-4000-8000-000000000042';
+const recent = { routeKind: 'local-thread', conversationId: id, routeConversationId: id,
+  pathname: '/local/' + id, routeTemplate: '/local/:conversationId', search: '', hostId: 'local' };
+
+// Synthetic repacks deliberately have different IDs, hashes and fingerprints.
+function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = false, noRoute = false } = {}) {
+  const data = {}, refs = [], hash = (12345678 + offset).toString(16).padStart(10, '0');
+  const loader = 'assets/123.' + hash + '.js';
+  const chunk = (num, body, big = false) => {
+    const n = num + offset;
+    const file = 'assets/async/' + n + '.' + hash + '.js';
+    refs.push(n + ':"' + hash + '"');
+    data['webview/' + file] = Buffer.from(('export const __rspack_esm_ids=[' + n + '];export const __webpack_modules__=' + body).padEnd(big ? 560000 : 0));
+    return file;
+  };
+  const dot = 'BCjz:(function(e,t,n){/*chatgpt_pubsub_topic_subscribed chatgpt_pubsub_transport_opened*/class T{getTopic(e){let t=this.topics.get(e);return t}async open(){let t=await this.getUrl();let n=new WebSocket(t);this.socket=n,n.open()}}}),Abcd:(function(e,t,n){})';
+  const main = chunk(10, '{XXJV:(function(){}),QcW8:(function(){}),' + (brokenDot ? dot.replace('this.socket=n', 'this.socket=q') : dot) +
+    '};/* .startup-loader "calpico-chatgpt-messaging" /celsius/ws/user */' + (brokenTheme ? '' : themeFixture), true);
+  const tree = chunk(11, `{lvap(t,e,i){let u=(0,l._U)(tn,h);let d=void 0===u?p:u;if(void 0===d||void 0===u&&h?.showChanges&&null!=h.comparisonTarget&&null!=d&&!tr(d.comparison,h.comparisonTarget))return null;return(0,n.jsx)(x.b,{...o,includeHidden:!0})}}`);
+  const routeSource = '{tSEg:(function(e,t,n){return "RouteScope"})}';
+  const route = chunk(12, routeSource, true);
+  if (ambiguous) chunk(15, routeSource, true);
+  const init = chunk(13, '{initializeApp:".startup-loader /local/:conversationId",run(){n.e(' + (offset + 11) + ')}}', true);
+  chunk(31, '{zTux(t,e,n){return {sideChatTabType:1}}}');
+  chunk(32, '{tjIF(t,e,n){return {LocalConversationSideChatTab:1}}}');
+  chunk(33, `{async go(){let[{openLocalConversationSideChat:v},{LocalConversationSideChatTab:T}]=await Promise.all([Promise.all([a.e(${offset+31})]).then(()=>a("zTux")),a.e(${offset+32}).then(()=>a("tjIF"))])}}`);
+  const style = 'assets/async/' + hash + 'ab.css';
+  refs.push((offset + 14) + ':"' + hash + 'ab"');
+  data['webview/' + style] = Buffer.from('[data-theme]{--app-color-background-surface:white;--app-color-text-foreground:black}'.padEnd(150000));
+  data['webview/' + loader] = Buffer.from('/* __webpack_require__ assets/async/ ' + (noRoute ? '' : 'meta[name="initial-route"] initialRoute content.trim()') + ' */const map={' + refs.join(',') + '};');
+  data['webview/index.html'] = Buffer.from(`<html><head><meta name="codex-primary-runtime-preload" content="/${main}"></head><body><script type="module" src="/${loader}"></script></body></html>`);
+  let reads = 0;
+  const archive = { entry(name) { return data[name] && { size: data[name].length }; }, read(name) { reads++; return data[name]; } };
+  return { data, main, tree, init, route, style, archive, reads: () => reads };
+}
+
+test('unseen repacks resolve independent adapters by manifest and structure, once per archive', () => {
+  for (const offset of [600, 9000]) {
+    const f = fixture(offset), fp = 'test-' + offset;
+    const p = resolveDesktopProfile(fp, f.archive);
+    assert.deepEqual(p.fallback, {});
+    assert.equal(p.dot, f.main);
+    assert.equal(p.theme, f.main);
+    assert.equal(p.tree, f.tree);
+    assert.deepEqual(p.sideChunks, [offset + 10, offset + 12]);
+    assert.deepEqual(p.tabChunks, [offset + 31, offset + 32]);
+    assert.deepEqual(p.preloads, [f.main, f.style, f.route, f.init]);
+    assert.ok(p.batchUntilComposer);
+    assert.equal(recentInitialRoute(recent, fp, p.initialRoute), recent.pathname);
+    assert.equal(recentInitialRoute({ ...recent, hostId: 'other' }, fp, p.initialRoute), null);
+    const count = f.reads();
+    assert.equal(resolveDesktopProfile(fp, f.archive), p);
+    assert.equal(f.reads(), count);
+  }
+});
+
+test('ambiguous, missing or changed modules disable only the affected features', () => {
+  const f = fixture(700, { ambiguous: true, brokenTheme: true });
+  const p = resolveDesktopProfile('new', f.archive);
+  assert.equal(p.dot, f.main);
+  assert.equal(p.theme, null);
+  assert.equal(p.tree, f.tree);
+  assert.equal(p.initialRoute, false);
+  assert.equal(p.sideChunks, null);
+  assert.equal(profileStatus(p).fallback.route, 'ambiguous');
+  const g = fixture(800, { brokenDot: true, noRoute: true });
+  delete g.data['webview/' + g.tree];
+  const other = resolveDesktopProfile('next', g.archive);
+  assert.equal(other.tree, null);
+  assert.equal(other.theme, g.main);
+  assert.equal(other.dot, null);
+  assert.equal(other.initialRoute, false);
+  assert.deepEqual(other.sideChunks, [810, 812]);
+  assert.equal(other.preloads.length, 4);
+});
+
+test('an independent App can start before or after the gateway; reconnect swaps profiles, not a pending update', async t => {
+  class Desktop extends EventEmitter {
+    state = 'disconnected'; diagnostics = []; snapshot = {};
+    async connect(profile) { this.profile = profile; this.state = 'ready'; }
+    async request(method, ids) { assert.equal(method, 'bootstrap'); return { knownRecentThread: ids?.[0] === id }; }
+    closeClient() {} log() {} async stop() {}
+  }
+  const work = path.join(PROJECT_ROOT, 'work');
+  fs.mkdirSync(work, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(work, 'desktop-compat-'));
+  let gateway;
+  t.after(async () => {
+    await gateway?.stop();
+    const target = fs.realpathSync(dir);
+    if (!target.startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe fixture path');
+    fs.rmSync(target, { recursive: true, force: true });
+  });
+  const versions = [fixture(100), fixture(500)];
+  const builds = versions.map((f, i) => {
+    const asarPath = path.join(dir, i + '.asar');
+    writeAsar(asarPath, f.data);
+    return { asarPath, version: 'fixture-' + i, fingerprint: 'build-' + i };
+  });
+  let installed = builds[0];
+  fs.writeFileSync(path.join(dir, 'recent-conversation.json'), JSON.stringify(recent));
+  const bridge = new Desktop();
+  gateway = await startGateway({ port: 0, dataRoot: dir, bridge, discoverApp: () => installed });
+  const cookie = (await fetch(gateway.address)).headers.get('set-cookie').split(';')[0];
+  const get = p => fetch(gateway.address + p, { headers: { cookie } });
+  const { csrf, compatibility } = await (await get('/api/status')).json();
+  assert.equal(compatibility.preloads, 4);
+  const connect = () => fetch(gateway.address + '/api/connect', { method: 'POST', headers: { cookie, 'X-C2W-CSRF': csrf } });
+  const html = async () => (await get('/codex/')).text();
+  assert.ok((await html()).includes(versions[0].main));
+  installed = builds[1];
+  await connect();
+  assert.equal(gateway.app.fingerprint, 'build-0', 'a live renderer still owns its package');
+  bridge.state = 'disconnected'; bridge.emit('reset');
+  assert.equal((await connect()).status, 200);
+  assert.equal(gateway.app.fingerprint, 'build-1');
+  assert.equal(bridge.profile.dot, versions[1].main);
+  const updated = await html();
+  assert.ok(!updated.includes(versions[0].main));
+  assert.ok(updated.includes(versions[1].main));
+  assert.ok(updated.includes('name="initial-route"'));
+  assert.ok(updated.includes('"sideChatCoreChunks":[510,512]'));
+  assert.ok(updated.includes('"sideChatTabChunks":[531,532]'));
+  assert.equal((await get('/codex/_v/build-0/index.html')).status, 409);
+  assert.equal((await get('/' + versions[0].main)).status, 404);
+});

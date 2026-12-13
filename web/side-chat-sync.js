@@ -1,8 +1,6 @@
 (() => {
   const schema = 1;
   const retryChunks = [518418, 117392, 522926, 768444];
-  const routeChunk1201 = '766965.5c9c8179e0.js';
-  const routeChunk1209 = '897228.23e5da3446.js';
   const skipKeys = new Set(['SideChatTab', 'retrySetup', '__proto__', 'prototype', 'constructor']);
 
   function copy(value, depth = 0, seen = new WeakSet()) {
@@ -72,20 +70,21 @@
         try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
       }
       if (!require) throw new Error('Official UI module loader is unavailable');
-      // On the measured updated build, core and optional tab creators are
-      // separate chunks. Keep the old lookup for unrecognised runtimes.
-      const splitPanel = require.u?.(897228)?.split('/').at(-1) === routeChunk1209 &&
-        require.u?.(448563)?.split('/').at(-1) === '448563.6989a96064.js';
-      const previousBuild = require.u?.(766965)?.split('/').at(-1) === routeChunk1201;
-      const coreChunks = splitPanel ? [448563, 897228] : previousBuild ? [710843, 766965] : retryChunks;
-      const tabChunks = splitPanel || previousBuild ? [117392, 768444] : retryChunks;
-      const core = ['XXJV', 'tSEg', 'QcW8'];
-      if (splitPanel) core.push('ZU27');
-      if (!await loadBundledModules(require, () => registered(require, core), coreChunks)) throw new Error('Official thread panel modules are unavailable');
+      // Use verified chunk IDs only as lazy import hints. The actual exported
+      // controller, not a filename or Desktop version, selects the calling convention.
+      const hints = options.coreChunks || installSideChatSync.coreChunks;
+      const tabHints = options.tabChunks || installSideChatSync.tabChunks;
+      const pair = value => Array.isArray(value) && value.length === 2 && value.every(id => Number.isSafeInteger(id) && id > 0);
+      const hasChunk = id => /\/\d+\.[a-f0-9]{8,}\.js$/i.test(require.u?.(id) || '');
+      const coreChunks = pair(hints) ? hints :
+        hasChunk(897228) ? [448563, 897228] : hasChunk(766965) ? [710843, 766965] : retryChunks;
+      const tabChunks = pair(tabHints) ? tabHints : coreChunks === retryChunks ? retryChunks : [117392, 768444];
+      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']), coreChunks)) throw new Error('Official thread panel modules are unavailable');
       const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
+      const splitPanel = typeof threadPanel.A0 !== 'function' && typeof threadPanel.Xr === 'function' && registered(require, ['ZU27']);
       // 26.1209 exposes one right-panel controller and drops the target
       // argument from both commands. Use the original scope and tab signals.
-      const panel = splitPanel ? require('ZU27').It : threadPanel.A0?.('right');
+      const panel = splitPanel ? require('ZU27').It : typeof threadPanel.A0 === 'function' ? threadPanel.A0('right') : null;
       const activate = splitPanel ? threadPanel.Xr : threadPanel.activateThreadPanelTab;
       if (!panel?.tabs$ || !panel.activeTab$ || !panel.openTab || !panel.closeTab || !routeToken || !shell.yN ||
           typeof activate !== 'function' || typeof threadPanel.W3 !== 'function') throw new Error('Official thread panel controller is unavailable');

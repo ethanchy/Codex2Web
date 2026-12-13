@@ -25,9 +25,12 @@ const changes = [
 export function useBrowserTheme(bytes) {
   const start = bytes.indexOf(startMarker);
   if (start < 0 || bytes.lastIndexOf(startMarker) !== start) return bytes;
-  const end = bytes.indexOf(endMarker, start);
-  if (end <= start || end - start > 2048) return bytes;
-  let hook = bytes.toString('utf8', start, end);
+  const fragment = bytes.toString('utf8', start, start + 2048);
+  const boundary = fragment.match(/\}\),[\w$]{4}:\(function\(e,t,n\)\{/);
+  if (!boundary) return bytes;
+  let hook = fragment.slice(0, boundary.index);
+  if (boundary[0] !== endMarker && (!hook.includes('prefers-color-scheme: dark') || !hook.includes('.oKj.theme'))) return bytes;
+  const end = start + Buffer.byteLength(hook);
   if (!hook.includes('u=n("BxtS")') || !hook.includes('useSyncExternalStore') ||
       !changes.every(([key]) => hook.includes(key) && hook.indexOf(key) === hook.lastIndexOf(key))) return bytes;
   for (const [key, replacement] of changes) hook = hook.replace(key, replacement);
