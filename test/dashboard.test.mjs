@@ -32,6 +32,10 @@ test('launch center explains gateway loss, disables actions and recovers without
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements.get('#app-action').hidden, false);
+  state.compatibility = { source: 'discovered', preloads: 3, fallback: { theme: 'unverified-structure' } };
+  await poll();
+  assert.match(elements.get('#diagnostics').textContent, /预加载 3.*theme: unverified-structure/);
+  delete state.compatibility;
   offline = true;
   await elements.get('#app-action').onclick();
   assert.equal(elements.get('#gateway-state').textContent, '网关连接中断');

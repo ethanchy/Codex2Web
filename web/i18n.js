@@ -8,6 +8,7 @@
     try { localStorage.setItem(key, language); } catch {}
   }
   const messages = {
+    '资源适配': 'Resource compatibility', '预加载': 'Preloads', '已回退': 'Fallback',
     'Codex2Web · 启动中心': 'Codex2Web · Launch center', 'Codex2Web · 连接': 'Codex2Web · Connect',
     '在浏览器里，继续使用主电脑上的 Codex。': 'Continue using Codex on your host PC, from a browser.',
     '任务在主电脑执行': 'Tasks run on the host', '项目源码 ↗': 'Source code ↗', '项目信息': 'Project information',
