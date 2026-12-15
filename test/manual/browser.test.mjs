@@ -885,5 +885,12 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.ok(legacy.elapsed > Math.max(pipelined.elapsed, fallback.elapsed) * 3, `serial HTTP ${legacy.elapsed} ms vs WebSocket ${pipelined.elapsed} / batched HTTP ${fallback.elapsed} ms`);
   console.log(`Simulated 200 ms RTT: 20 ordered messages WebSocket ${Math.round(pipelined.elapsed)} ms, batched HTTP fallback ${Math.round(fallback.elapsed)} ms, serial HTTP baseline ${Math.round(legacy.elapsed)} ms; 256 KB repeated payload ${uploadBytes} bytes upstream / ${compressedBytes} bytes downstream.`);
   await client.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: fallbackScript.identifier });
+  await t.test('gateway reattaches when the desktop replaces its document on the same CDP port', async () => {
+    const before = bridge.client;
+    await before.command('Page.reload').catch(() => {});
+    await until(() => bridge.client !== before);
+    await until(() => bridge.state === 'ready' && bridge.client && bridge.client !== before, 25000);
+    assert.equal(await bridge.client.evaluate('Boolean(globalThis.__codex2webAgent?.bootstrap)'), true);
+  });
   } catch (error) { console.error(error.stack); throw error; }
 });

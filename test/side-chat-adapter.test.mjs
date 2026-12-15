@@ -151,24 +151,25 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
         threadPanel.W3();
       },
     };
-    fakeRequire.u = id => ({ 448563: 'assets/async/448563.6989a96064.js', 897228: 'assets/async/897228.23e5da3446.js' })[id];
+    fakeRequire.u = id => 'assets/async/' + id + '.new-build.js';
     for (const key of ['tSEg', 'zTux', 'tjIF']) delete fakeRequire.m[key];
     fakeRequire.e = async id => {
       chunks.push(id);
-      const key = ({ 448563: 'ZU27', 897228: 'tSEg', 117392: 'zTux', 768444: 'tjIF' })[id];
+      const key = ({ 901: 'ZU27', 902: 'tSEg', 903: 'zTux', 904: 'tjIF' })[id];
       if (key) fakeRequire.m[key] = () => {};
     };
-    const updated = globalThis.__codex2webInstallSideChatSync({ emitInitial: false, send: value => sent.push(value),
+    const updated = globalThis.__codex2webInstallSideChatSync({ coreChunks: [901, 902], tabChunks: [903, 904],
+      emitInitial: false, send: value => sent.push(value),
       recentConversation: { routeKind: 'local-thread', conversationId: 'parent' }, onParentChange: value => recent.push(value) });
     adapters.push(updated);
     await wait(160);
     assert.equal(updated.inspect().bound, true);
     assert.equal(updated.inspect().parent?.conversationId, 'parent');
     assert.equal(rowClicks, 1, 'already on the correct thread, no fallback navigation');
-    assert.deepEqual(chunks, [448563, 897228]);
+    assert.deepEqual(chunks, [901, 902]);
     assert.equal(await updated.apply(state), true);
     assert.equal(active.tabId, 'sidechat:child');
-    assert.deepEqual(chunks, [448563, 897228, 117392, 768444]);
+    assert.deepEqual(chunks, [901, 902, 903, 904]);
     assert.equal(await updated.apply({ ...state, open: false }), true);
     assert.deepEqual(commands, [['activate', 'sidechat:child'], ['hide']]);
     const work = { type: 'work-side-conversation', key: 'work:fixture:workchild', tabId: 'work-tab', title: 'Fixture',
@@ -180,6 +181,22 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     await wait(20);
     assert.equal(sent.at(-1).tabs.length, 0);
     assert.equal(updated.inspect().error, '');
+    updated.stop();
+    const keys = { route: 'token', controller: 'ctrl', open: 'shown', activate: 'select', hide: 'collapse' };
+    modules.tSEg = { token: routeToken };
+    modules.QcW8 = { shown: openSignal };
+    modules.ZU27 = { ctrl: panel };
+    modules.XXJV = { select: modules.XXJV.Xr, collapse: modules.XXJV.W3 };
+    const renamed = globalThis.__codex2webInstallSideChatSync({ bindings: keys, emitInitial: false,
+      send: value => sent.push(value) });
+    adapters.push(renamed);
+    await wait(160);
+    assert.equal(renamed.inspect().bound, true);
+    assert.equal(await renamed.apply(state), true);
+    assert.equal(active.tabId, 'sidechat:child');
+    assert.equal(await renamed.apply({ ...state, open: false }), true);
+    assert.deepEqual(commands.slice(-2), [['activate', 'sidechat:child'], ['hide']]);
+    assert.equal(renamed.inspect().error, '');
   } finally {
     for (const adapter of adapters) adapter.stop();
     globalThis.document = previous.document;

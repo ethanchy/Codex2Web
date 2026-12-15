@@ -25,10 +25,12 @@ export function recentConversationKey(value) {
   return `${normalized.routeKind}\0${normalized.hostId || ''}\0${normalized.conversationId}`;
 }
 
-export function recentInitialRoute(value, fingerprint) {
+export const supportsInitialRoute = fingerprint => initialRouteBuilds.has(fingerprint);
+
+export function recentInitialRoute(value, fingerprint, supported = supportsInitialRoute(fingerprint)) {
   // The measured Desktop renderer accepts an initial-route meta element.
   // Only seed the canonical local route; other entries still use the sidebar.
-  if (!initialRouteBuilds.has(fingerprint) || value?.routeKind !== 'local-thread' ||
+  if (!supported || value?.routeKind !== 'local-thread' ||
       (value.hostId != null && value.hostId !== 'local') || value.search || value.routeTemplate !== '/local/:conversationId' ||
       !localThreadUuid.test(value.conversationId) || value.routeConversationId !== value.conversationId) return null;
   const route = `/local/${value.conversationId}`;

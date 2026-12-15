@@ -140,7 +140,14 @@ function render(data) {
   const terminal = $('#diagnostics');
   const scrollTop = terminal.scrollTop || 0;
   const t = (text, partial = true) => globalThis.__C2W_I18N__?.t(text, partial) ?? text;
+  const compatibility = data.local && data.compatibility;
+  const fallback = Object.entries(compatibility?.fallback || {});
+  const compatibilityLine = compatibility?.source === 'discovered'
+    ? t('资源适配') + ' · ' + t('预加载') + ' ' + compatibility.preloads +
+      (fallback.length ? ' · ' + t('已回退') + ' ' + fallback.map(([key, reason]) => key + ': ' + reason).join(', ') : '')
+    : '';
   terminal.textContent = `Codex2Web ${data.gatewayVersion}\nApp ${data.app.version}\n${t('资源指纹')} ${data.app.fingerprint}\n${t('连接状态')} ${data.bridge.state}\n${t('本地调试端口')} ${data.bridge.port}\n${t(performanceInfo)}\n\n${data.diagnostics.map(item => `${new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })} ${t(item.message, false)}`).join('\n')}`;
+  if (compatibilityLine) terminal.textContent += '\n' + compatibilityLine;
   terminal.scrollTop = scrollTop;
 }
 function formatBytes(bytes) {

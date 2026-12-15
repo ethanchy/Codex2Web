@@ -19,10 +19,11 @@ import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
-import { fileTreeChunkFor, fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
-import { DotSocketRelays, dotSocketChunkFor, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
-import { themeVariant, workspaceThemeChunk, workspaceThemeImports, useBrowserTheme } from './workspace-theme.mjs';
-import { startupPreloads, preloadTags } from './startup-preloads.mjs';
+import { fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { DotSocketRelays, dotSocketImports, dotSocketRoute, dotSocketVariant, relayDotSocketAsset } from './dot-socket.mjs';
+import { themeVariant, workspaceThemeImports, useBrowserTheme } from './workspace-theme.mjs';
+import { preloadTags } from './startup-preloads.mjs';
+import { resolveDesktopProfile, profileStatus } from './desktop-compat.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
@@ -59,8 +60,10 @@ function normalizeProxyPort(value) {
 }
 
 export async function startGateway(options = {}) {
-  let app = options.app || discoverApp(options.appPath);
+  const findApp = options.discoverApp || (() => options.app || discoverApp(options.appPath));
+  let app = findApp();
   let archive = new AsarReader(app.asarPath);
+  let profile = resolveDesktopProfile(app.fingerprint, archive);
   const dataRoot = options.dataRoot || DATA_ROOT;
   const metadataFile = options.metadataFile || path.join(dataRoot, 'gateway.json');
   const recentConversationFile = options.recentConversationFile || path.join(dataRoot, 'recent-conversation.json');
@@ -280,14 +283,31 @@ export async function startGateway(options = {}) {
   });
   bridge.on('reset', () => { dotRelays.reset(); sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
 
+  let connecting;
   async function connect() {
-    if (bridge.state === 'ready') return;
-    const current = options.app || discoverApp(options.appPath);
-    if (current.fingerprint !== app.fingerprint) { archive.close(); app = current; archive = new AsarReader(app.asarPath); assets.clear(); inventory.invalidate(); warmGeneration++; void warmAssets(); }
-    await bridge.connect();
+    if (stopping || bridge.state === 'ready') return;
+    if (connecting) return connecting;
+    connecting = Promise.resolve().then(async () => {
+      if (stopping) return;
+      const current = findApp();
+      if (current.fingerprint !== app.fingerprint) {
+        // Prepare the complete replacement before retiring the previous
+        // archive. Never use cached variants or hints from a previous App.
+        const next = new AsarReader(current.asarPath);
+        let nextProfile;
+        try { nextProfile = resolveDesktopProfile(current.fingerprint, next); }
+        catch (error) { next.close(); throw error; }
+        const old = archive;
+        app = current; archive = next; profile = nextProfile;
+        assets.clear(); inventory.invalidate(); warmGeneration++; old.close();
+        void warmAssets();
+      }
+      await bridge.connect(profile);
+    }).finally(() => { connecting = null; });
+    return connecting;
   }
   async function warmAssets() {
-    const reader = archive, fingerprint = app.fingerprint;
+    const reader = archive, fingerprint = app.fingerprint, active = profile;
     const generation = warmGeneration;
     try {
       const html = (await reader.readAsync('webview/index.html')).toString('utf8');
@@ -298,7 +318,7 @@ export async function startGateway(options = {}) {
         const entry = `webview/${decodeURIComponent(url.pathname.slice(1))}`;
         if (reader.entry(entry)) entries.add(entry);
       }
-      const startupEntries = startupPreloads(fingerprint, reader).map(file => `webview/${file}`);
+      const startupEntries = active.preloads.map(file => `webview/${file}`);
       for (const entry of new Set([...entries].slice(0, 6).concat(startupEntries))) {
         if (fingerprint !== app.fingerprint || stopping || generation !== warmGeneration) break;
         for (const encoding of ['gzip', 'br']) {
@@ -362,11 +382,11 @@ export async function startGateway(options = {}) {
         const entry = `webview/${relative}`;
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
-        const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === fileTreeChunkFor(app.fingerprint, archive);
-        const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === dotSocketChunkFor(app.fingerprint, archive);
+        const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === profile.tree;
+        const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === profile.dot;
         // On 26.1209 the theme hook and Dot provider share the same bundle.
         // Keep a single module identity in both the import map and preloads.
-        const themed = (dotVariant || url.searchParams.get('c2w') === themeVariant) && relative === workspaceThemeChunk(app.fingerprint, archive);
+        const themed = (dotVariant || url.searchParams.get('c2w') === themeVariant) && relative === profile.theme;
         const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : themed ? ':' + themeVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
@@ -406,6 +426,7 @@ export async function startGateway(options = {}) {
         return json(res, { csrf: session.csrf, gatewayVersion: version, app: { version: app.version, fingerprint: app.fingerprint, ...appStatus }, bridge: { state: bridge.state, port: bridge.port, version: bridge.snapshot?.version },
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
           proxy: proxyStatus(local && session.local),
+          ...(local && session.local ? { compatibility: profileStatus(profile) } : {}),
           addresses, diagnostics: bridge.diagnostics,
           performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : client.response ? 'http' : 'detached', pending: client.pending, ...client.metrics })) });
       }
@@ -531,10 +552,12 @@ export async function startGateway(options = {}) {
         if (relative.endsWith('.html')) {
           const measureStartup = url.searchParams.get('c2w-timing') === '1';
           // Relay the signed URL only over the existing HTTPS external entry.
-          const dotChunk = relative === 'index.html' && external && url.protocol === 'https:' ? dotSocketChunkFor(app.fingerprint, archive) : null;
+          const pageProfile = profile;
+          const dotChunk = relative === 'index.html' && external && url.protocol === 'https:' ? profile.dot : null;
           const dotRelay = Boolean(dotChunk);
           const readAt = measureStartup ? performance.now() : 0;
           let data = await archive.readAsync(entry);
+          if (pageProfile !== profile) return json(res, { error: 'App 资源已更新，请重新打开工作区。' }, 409);
           const archiveMs = measureStartup ? performance.now() - readAt : 0;
           const id = crypto.randomUUID();
           const metrics = { requests: 0, lastQueueMs: 0, lastBridgeMs: 0, lastBrowserQueueMs: 0 };
@@ -543,30 +566,36 @@ export async function startGateway(options = {}) {
             portQueues: new Map(), everConnected: false, history: history.create(), metrics, dotRelay, timer: setTimeout(() => dispose(id), 60000) };
           clients.set(id, client);
           const recent = recentConversation;
-          const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint) : null;
+          const route = relative === 'index.html' && !url.searchParams.has('initialRoute') ? recentInitialRoute(recent, app.fingerprint, profile.initialRoute) : null;
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
+          if (pageProfile !== profile) { dispose(id); return json(res, { error: 'App 资源已更新，请重新打开工作区。' }, 409); }
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
-            ...(['81c9403b9a9f9becaeed', '04d37431e2ee593292e3'].includes(app.fingerprint) ? { startupBatchUntilComposer: true } : {}),
+            ...(profile.batchUntilComposer ? { startupBatchUntilComposer: true } : {}),
+            ...(profile.sideChunks ? { sideChatCoreChunks: profile.sideChunks } : {}),
+            ...(profile.tabChunks ? { sideChatTabChunks: profile.tabChunks } : {}),
+            ...(profile.sideBindings ? { sideChatBindings: profile.sideBindings } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
-          const treeChunk = fileTreeChunkFor(app.fingerprint, archive);
-          const themeChunk = relative === 'index.html' ? workspaceThemeChunk(app.fingerprint, archive) : null;
+          const treeChunk = profile.tree;
+          const themeChunk = relative === 'index.html' ? profile.theme : null;
           const imports = { ...(treeChunk ? fileTreeImports(base, treeChunk) : {}),
             ...(themeChunk && themeChunk !== dotChunk ? workspaceThemeImports(base, themeChunk) : {}),
             ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
           // The Desktop loader also creates a modulepreload link from this
           // meta tag after load. A link does not consult the import map.
-          if (themeChunk) {
-            const primary = '/' + themeChunk;
-            html = html.replace(`<meta name="codex-primary-runtime-preload" content="${primary}">`,
-              `<meta name="codex-primary-runtime-preload" content="${imports[primary]}">`);
+          if (themeChunk || dotChunk) {
+            html = html.replace(/<meta\b[^>]*\bname=["']codex-primary-runtime-preload["'][^>]*>/i, tag =>
+              tag.replace(/\bcontent=(["'])(\/?assets\/async\/\d+\.[a-f\d]+\.js)\1/i, (match, quote, file) => {
+                const mapped = imports[file.startsWith('/') ? file : '/' + file];
+                return mapped ? 'content=' + quote + mapped + quote : match;
+              }));
           }
           const importMap = Object.keys(imports).length ? `<script type="importmap">${JSON.stringify({ imports })}</script>` : '';
-          const preloads = relative === 'index.html' ? startupPreloads(app.fingerprint, archive) : [];
+          const preloads = relative === 'index.html' ? profile.preloads : [];
           const preloadMarkup = preloadTags(preloads.map(file => imports['/' + file]?.slice(1) ?? file));
           const dotScript = dotRelay ? `<script src="/dot-socket.js?v=${version}&c=${cacheVersion}"></script>` : '';
           html = html.replace('<head>', `<head>${initialRoute}<base href="${base}">${preloadMarkup}${importMap}<link rel="icon" type="image/svg+xml" href="/favicon.svg"><script>window.__C2W_CONFIG__=${config};</script>${dotScript}<script src="/touch-focus.js?v=${version}&c=${cacheVersion}"></script><script src="/mobile-composer.js?v=${version}&c=${cacheVersion}"></script><script src="/side-chat-sync.js?v=${version}&c=${cacheVersion}"></script><script src="/bridge.js?v=${version}&c=${cacheVersion}"></script><link rel="stylesheet" href="/mobile.css?v=${version}&c=${cacheVersion}">`);
@@ -709,5 +738,5 @@ export async function startGateway(options = {}) {
     archive.close();
     options.onStop?.();
   }
-  return { server, proxyServer, bridge, app, auth, stop, address: `http://127.0.0.1:${server.address().port}` };
+  return { server, proxyServer, bridge, get app() { return app; }, auth, stop, address: `http://127.0.0.1:${server.address().port}` };
 }

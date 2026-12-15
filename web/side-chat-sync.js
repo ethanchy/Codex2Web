@@ -1,8 +1,6 @@
 (() => {
   const schema = 1;
   const retryChunks = [518418, 117392, 522926, 768444];
-  const routeChunk1201 = '766965.5c9c8179e0.js';
-  const routeChunk1209 = '897228.23e5da3446.js';
   const skipKeys = new Set(['SideChatTab', 'retrySetup', '__proto__', 'prototype', 'constructor']);
 
   function copy(value, depth = 0, seen = new WeakSet()) {
@@ -72,27 +70,35 @@
         try { const module = await import(script.src); if (typeof module.__webpack_require__ === 'function') { require = module.__webpack_require__; break; } } catch {}
       }
       if (!require) throw new Error('Official UI module loader is unavailable');
-      // On the measured updated build, core and optional tab creators are
-      // separate chunks. Keep the old lookup for unrecognised runtimes.
-      const splitPanel = require.u?.(897228)?.split('/').at(-1) === routeChunk1209 &&
-        require.u?.(448563)?.split('/').at(-1) === '448563.6989a96064.js';
-      const previousBuild = require.u?.(766965)?.split('/').at(-1) === routeChunk1201;
-      const coreChunks = splitPanel ? [448563, 897228] : previousBuild ? [710843, 766965] : retryChunks;
-      const tabChunks = splitPanel || previousBuild ? [117392, 768444] : retryChunks;
-      const core = ['XXJV', 'tSEg', 'QcW8'];
-      if (splitPanel) core.push('ZU27');
-      if (!await loadBundledModules(require, () => registered(require, core), coreChunks)) throw new Error('Official thread panel modules are unavailable');
-      const threadPanel = require('XXJV'), routes = require('tSEg'), routeToken = routes.GD, shell = require('QcW8');
+      // Use verified chunk IDs only as lazy import hints. The actual exported
+      // controller, not a filename or Desktop version, selects the calling convention.
+      const hints = options.coreChunks || installSideChatSync.coreChunks;
+      const tabHints = options.tabChunks || installSideChatSync.tabChunks;
+      const pair = value => Array.isArray(value) && value.length === 2 && value.every(id => Number.isSafeInteger(id) && id > 0);
+      const hasChunk = id => /\/\d+\.[a-f0-9]{8,}\.js$/i.test(require.u?.(id) || '');
+      const coreChunks = pair(hints) ? hints :
+        hasChunk(897228) ? [448563, 897228] : hasChunk(766965) ? [710843, 766965] : retryChunks;
+      const tabChunks = pair(tabHints) ? tabHints : coreChunks === retryChunks ? retryChunks : [117392, 768444];
+      if (!await loadBundledModules(require, () => registered(require, ['XXJV', 'tSEg', 'QcW8']), coreChunks)) throw new Error('Official thread panel modules are unavailable');
+      const threadPanel = require('XXJV'), routes = require('tSEg'), shell = require('QcW8');
+      const keys = options.bindings || installSideChatSync.bindings;
+      const readExport = (module, key) => Object.hasOwn(module, key) ? module[key] : undefined;
+      const routeToken = readExport(routes, keys?.route ?? 'GD');
+      const openSignal = readExport(shell, keys?.open ?? 'yN');
+      const splitPanel = (keys != null || typeof threadPanel.A0 !== 'function') && registered(require, ['ZU27']);
       // 26.1209 exposes one right-panel controller and drops the target
       // argument from both commands. Use the original scope and tab signals.
-      const panel = splitPanel ? require('ZU27').It : threadPanel.A0?.('right');
-      const activate = splitPanel ? threadPanel.Xr : threadPanel.activateThreadPanelTab;
-      if (!panel?.tabs$ || !panel.activeTab$ || !panel.openTab || !panel.closeTab || !routeToken || !shell.yN ||
-          typeof activate !== 'function' || typeof threadPanel.W3 !== 'function') throw new Error('Official thread panel controller is unavailable');
+      const panel = splitPanel ? readExport(require('ZU27'), keys?.controller ?? 'It') :
+        !keys && typeof threadPanel.A0 === 'function' ? threadPanel.A0('right') : null;
+      const activate = splitPanel ? readExport(threadPanel, keys?.activate ?? 'Xr') : threadPanel.activateThreadPanelTab;
+      const hide = readExport(threadPanel, keys?.hide ?? 'W3');
+      if (!panel?.tabs$ || !panel.activeTab$ || typeof panel.openTab !== 'function' || typeof panel.closeTab !== 'function' ||
+          !routeToken || !openSignal || typeof activate !== 'function' || typeof hide !== 'function')
+        throw new Error('Official thread panel controller is unavailable');
       const activateTab = (scope, id) => splitPanel ? activate(scope, id, { focusArea: 'right-panel' })
         : activate(scope, 'right', id, { focusArea: 'right-panel' });
-      const hidePanel = scope => splitPanel ? threadPanel.W3(scope) : threadPanel.W3(scope, 'right');
-      runtime = { require, routeToken, shell, panel, tabChunks, activateTab, hidePanel };
+      const hidePanel = scope => splitPanel ? hide(scope) : hide(scope, 'right');
+      runtime = { require, routeToken, openSignal, panel, tabChunks, activateTab, hidePanel };
       status.available = true; status.error = '';
       return runtime;
     }
@@ -238,7 +244,7 @@
     function observe(scope, rt) {
       let first = true;
       unsubscribe = scope.watch(({ get }) => {
-        const tabs = get(rt.panel.tabs$), active = get(rt.panel.activeTab$), open = get(rt.shell.yN);
+        const tabs = get(rt.panel.tabs$), active = get(rt.panel.activeTab$), open = get(rt.openSignal);
         const initial = first; first = false;
         queueMicrotask(() => publish(scope, tabs, active, open, initial));
       });
@@ -267,7 +273,7 @@
           const localActive = serializeTab(scope.get(rt.panel.activeTab$));
           if (localActive) rt.hidePanel(scope);
         }
-        const finalState = snapshot(scope, scope.get(rt.panel.tabs$), scope.get(rt.panel.activeTab$), scope.get(rt.shell.yN));
+        const finalState = snapshot(scope, scope.get(rt.panel.tabs$), scope.get(rt.panel.activeTab$), scope.get(rt.openSignal));
         lastHash = finalState ? JSON.stringify(finalState) : JSON.stringify(state);
         status.tabs = finalState?.tabs.length || 0;
         return true;
@@ -299,6 +305,8 @@
         const rt = await loadRuntime(), scope = findScope(rt.routeToken, true);
         const key = scope ? parentKey(parentOf(scope.value)) : '';
         if (!scope) return;
+        if (!Array.isArray(scope.get(rt.panel.tabs$)) || typeof scope.get(rt.openSignal) !== 'boolean')
+          throw new Error('Official thread panel signals are unavailable');
         if (current?.node === scope.node && current.key === key) {
           if (!await restoreRecent(scope) && current?.key === key) await applyPending(current.scope, rt);
           return;

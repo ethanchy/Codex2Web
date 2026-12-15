@@ -47,8 +47,11 @@ export function relayDotSocketAsset(bytes) {
   // extend the patch into other modules to find a later matching boundary.
   const fragment = bytes.toString('utf8', start, start + 32 * 1024);
   const boundary = fragment.match(/\}\),[\w$]{4}:\(function\(e,t,n\)\{/);
-  if (!boundary || !providerEnds.includes(boundary[0])) return bytes;
+  if (!boundary) return bytes;
   let provider = fragment.slice(0, boundary.index);
+  if (!providerEnds.includes(boundary[0]) &&
+      !(provider.includes('chatgpt_pubsub_topic_subscribed') && provider.includes('chatgpt_pubsub_transport_opened') &&
+        provider.includes('this.topics.get(e)') && provider.includes('this.getUrl()'))) return bytes;
   const providerEnd = start + Buffer.byteLength(provider);
   if (!anchors.every(([anchor]) => provider.includes(anchor) && provider.indexOf(anchor) === provider.lastIndexOf(anchor))) return bytes;
   for (const [anchor, replacement] of anchors) provider = provider.replace(anchor, () => replacement);
