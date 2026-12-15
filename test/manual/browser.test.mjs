@@ -124,6 +124,9 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     fixture.closeAllConnections(); await new Promise(resolve => fixture.close(resolve));
     if (browser.exitCode === null) await Promise.race([new Promise(resolve => browser.once('exit', resolve)), wait(3000)]);
     if (browser.exitCode === null) browser.kill();
+    // A browser helper may retain the inherited stderr pipe after the browser
+    // exits. Release our read end once the fixture no longer needs diagnostics.
+    browser.stderr?.destroy();
     if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   });
