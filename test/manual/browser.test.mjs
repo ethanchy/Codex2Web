@@ -5,6 +5,8 @@ import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { Auth } from '../../src/auth.mjs';
 import { DesktopBridge } from '../../src/desktop-bridge.mjs';
 import { CdpClient } from '../../src/cdp.mjs';
 import { writeAsar } from '../helpers/asar-fixture.mjs';
@@ -122,6 +124,9 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     fixture.closeAllConnections(); await new Promise(resolve => fixture.close(resolve));
     if (browser.exitCode === null) await Promise.race([new Promise(resolve => browser.once('exit', resolve)), wait(3000)]);
     if (browser.exitCode === null) browser.kill();
+    // A browser helper may retain the inherited stderr pipe after the browser
+    // exits. Release our read end once the fixture no longer needs diagnostics.
+    browser.stderr?.destroy();
     if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   });
@@ -901,6 +906,67 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   assert.ok(legacy.elapsed > Math.max(pipelined.elapsed, fallback.elapsed) * 3, `serial HTTP ${legacy.elapsed} ms vs WebSocket ${pipelined.elapsed} / batched HTTP ${fallback.elapsed} ms`);
   console.log(`Simulated 200 ms RTT: 20 ordered messages WebSocket ${Math.round(pipelined.elapsed)} ms, batched HTTP fallback ${Math.round(fallback.elapsed)} ms, serial HTTP baseline ${Math.round(legacy.elapsed)} ms; 256 KB repeated payload ${uploadBytes} bytes upstream / ${compressedBytes} bytes downstream.`);
   await client.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: fallbackScript.identifier });
+  await t.test('PWA launch from an external site recovers an existing Strict session without a second login', async () => {
+    const dirPwa = path.join(dir, 'pwa-fixture');
+    const proxyPort = await availablePort(), origin = 'http://localhost:' + proxyPort;
+    const settingsFile = path.join(dirPwa, 'settings.json');
+    const fixturePassword = 'test-only-pwa-password';
+    new Auth(settingsFile).setPassword(fixturePassword);
+    const fixtureBridge = Object.assign(new EventEmitter(), {
+      state: 'ready', diagnostics: [], snapshot: {}, log() {}, closeClient() {}, async stop() {},
+      async request(method) { return method === 'bootstrap' ? { methods: [], synchronousGetters: [], shared: {} } : true; },
+    });
+    const app = await startGateway({ port: 0, bridge: fixtureBridge, dataRoot: dirPwa, settingsFile, clientResumeMs: 500,
+      app: { asarPath, version: 'fixture-1', fingerprint: 'pwa-fixture' },
+      proxy: { enabled: true, origin, port: proxyPort } });
+    const connections = new Set();
+    app.proxyServer.on('connection', socket => {
+      connections.add(socket);
+      socket.once('close', () => connections.delete(socket));
+    });
+    // Leave the main suite's existing SSE connection in its original tab.
+    const tab = await bridge.client.command('Target.createTarget', { url: 'about:blank' });
+    const page = await until(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find(t => t.id === tab.targetId));
+    const client = await new CdpClient(page.webSocketDebuggerUrl).connect();
+    const launches = [], probes = [];
+    let logins = 0;
+    app.proxyServer.on('request', req => {
+      if (req.url === '/?launch=pwa') launches.push(Boolean(app.auth.getSession(req)));
+      if (req.url === '/api/pwa-session') probes.push(Boolean(app.auth.getSession(req)));
+      if (req.url === '/api/login') logins++;
+    });
+    const launch = async () => {
+      await client.command('Page.navigate', { url: gateway.address + '/' });
+      await until(() => client.evaluate('location.hostname==="127.0.0.1" && !!document.getElementById("open-workspace")'));
+      await client.evaluate(`(() => { const link = document.createElement('a'); link.href = ${JSON.stringify(origin + '/?launch=pwa')}; document.body.append(link); link.click(); })()`);
+    };
+    const hasForm = () => client.evaluate('location.hostname==="localhost" && document.getElementById("login-form")?.hidden===false');
+    const inWorkspace = () => client.evaluate('location.hostname==="localhost" && location.pathname==="/codex/index.html" && !!window.__C2W_CONFIG__');
+    try {
+      await launch();
+      await until(hasForm);
+      assert.deepEqual(probes, [false]);
+      await client.evaluate(`document.getElementById('password').value=${JSON.stringify(fixturePassword)};document.getElementById('login-form').requestSubmit()`);
+      await until(inWorkspace);
+      await until(() => client.evaluate('Boolean(navigator.serviceWorker?.controller)'));
+      assert.equal(logins, 1);
+      await launch();
+      await until(inWorkspace);
+      assert.deepEqual(launches, [false, false], 'both external launches had no Strict cookie');
+      assert.deepEqual(probes, [false, true], 'the second same-origin probe saw the valid session');
+      assert.equal(logins, 1);
+      app.auth.sessions.clear();
+      await launch();
+      await until(hasForm);
+      assert.deepEqual(probes, [false, true, false], 'an expired session cannot auto-login');
+      assert.equal(logins, 1);
+    } finally {
+      await bridge.client.command('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
+      client.close();
+      for (const socket of connections) socket.destroy();
+      await app.stop();
+    }
+  });
   await t.test('gateway reattaches when the desktop replaces its document on the same CDP port', async () => {
     const before = bridge.client;
     await before.command('Page.reload').catch(() => {});

@@ -4,7 +4,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { createGzip, gunzip, constants } from 'node:zlib';
 import { promisify } from 'node:util';
-import { Auth, isLoopback } from './auth.mjs';
+import { Auth, clearDeviceCookie, isLoopback } from './auth.mjs';
 import { AsarReader } from './asar.mjs';
 import { DesktopBridge } from './desktop-bridge.mjs';
 import { AppLifecycle } from './app-lifecycle.mjs';
@@ -143,6 +143,7 @@ export async function startGateway(options = {}) {
   }
   function push(client, message) {
     if (!client.everConnected || !clients.has(client.id)) return;
+    if (!hasLiveSession(client)) { dispose(client.id); return; }
     deliver(client, history.append(client.history, message));
   }
   function attach(client, url) {
@@ -185,6 +186,12 @@ export async function startGateway(options = {}) {
     const client = clients.get(id);
     if (!clientPattern.test(id || '') || !client || client.sessionId !== session.id) throw new Error('网页连接已失效，请刷新。');
     return client;
+  }
+  function hasLiveSession(client) {
+    return auth.sessions.get(client.sessionId)?.expires > Date.now();
+  }
+  function disconnectInvalidSessions() {
+    for (const client of clients.values()) if (!hasLiveSession(client)) dispose(client.id);
   }
   function dispose(id) {
     const client = clients.get(id); if (!client) return;
@@ -349,15 +356,37 @@ export async function startGateway(options = {}) {
       try { ({ url, addresses } = access(req, external)); }
       catch (error) { return json(res, { error: error.message }, 403); }
       const local = !external && isLoopback(req.socket.remoteAddress);
-      let session = auth.getSession(req);
+      const secureOrigin = external && url.protocol === 'https:' ? url.origin : null;
+      let session = auth.getSession(req, secureOrigin);
+      // Reissue only a short remote session at a login/launch boundary.
+      // Never use a long-lived device token for writes, resources or upgrades.
+      if (!session && secureOrigin && req.method === 'GET' &&
+          ['/', '/codex/', '/codex/index.html', '/api/pwa-session'].includes(url.pathname)) {
+        session = auth.restoreDevice(req, secureOrigin);
+        if (session) res.setHeader('Set-Cookie', auth.cookie(session, true));
+      }
       if (!session && local && req.method === 'GET' && url.pathname === '/') {
         session = auth.createSession(true); res.setHeader('Set-Cookie', auth.cookie(session));
       }
       if (url.pathname === '/api/health') return json(res, { application: 'codex2web', version, state: bridge.state, ...(local ? { pid: process.pid, launcher: process.env.CODEX2WEB_LAUNCHER || 'direct' } : {}) });
       if (url.pathname === '/api/login' && req.method === 'POST') {
-        const { password } = await readJson(req);
+        const { password, remember = false, deviceName = '' } = await readJson(req);
+        if (typeof remember !== 'boolean' || typeof deviceName !== 'string' || deviceName.length > 40 ||
+            /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(deviceName)) return json(res, { error: '记住设备的选项无效。' }, 400);
+        if (remember && (!secureOrigin || req.headers.origin !== secureOrigin))
+          return json(res, { error: '请通过已配置的 HTTPS 地址记住此设备。' }, 403);
         if (!auth.verifyPassword(password, req.socket.remoteAddress)) return json(res, { error: auth.settings.password ? '访问密码不正确' : '请先在主电脑设置访问密码' }, 401);
-        session = auth.createSession(local); res.setHeader('Set-Cookie', auth.cookie(session, external && url.protocol === 'https:')); return json(res, { ok: true });
+        const prior = secureOrigin && auth.findDevice(req, secureOrigin);
+        const saved = remember ? auth.remember(req, secureOrigin, deviceName) : null;
+        if (!remember && prior) auth.revokeDevice(prior.id);
+        if (session && !session.local) auth.sessions.delete(session.id);
+        disconnectInvalidSessions();
+        session = auth.createSession(local, saved?.device);
+        const cookies = [auth.cookie(session, Boolean(secureOrigin))];
+        if (saved) cookies.push(saved.cookie);
+        else if (prior) cookies.push(clearDeviceCookie());
+        res.setHeader('Set-Cookie', cookies);
+        return json(res, { ok: true });
       }
       if (url.pathname === '/') {
         // A launch after login reloads the same URL. Only redirect to our own
@@ -366,7 +395,8 @@ export async function startGateway(options = {}) {
           res.writeHead(302, { Location: '/codex/index.html', 'Cache-Control': 'no-store' }); return res.end();
         }
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
-        const page = fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html'), 'utf8');
+        let page = fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html'), 'utf8');
+        if (!session && secureOrigin) page = page.replace('id="remember-option" hidden', 'id="remember-option"');
         return res.end(page.replace('</head>', pwaHead + '</head>'));
       }
       // Android can fetch the manifest and launcher icons without cookies.
@@ -400,6 +430,12 @@ export async function startGateway(options = {}) {
       }
       if (!session) return json(res, { error: '请先连接本设备' }, 401);
       if (req.method !== 'GET' && req.headers['x-c2w-csrf'] !== session.csrf) return json(res, { error: '访问授权已失效，请刷新页面。' }, 403);
+      // An installed PWA's initial navigation may omit a Strict cookie. The
+      // same-origin probe can also recover a new session from an opted-in
+      // device, without extending the device's absolute expiration.
+      if (url.pathname === '/api/pwa-session' && req.method === 'GET') {
+        res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end();
+      }
       if (url.pathname === '/api/compat/highlighter-wasm' && req.method === 'GET') {
         const data = highlighterWasm();
         if (!data.length) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
@@ -455,7 +491,8 @@ export async function startGateway(options = {}) {
         return json(res, { csrf: session.csrf, gatewayVersion: version, app: { version: app.version, fingerprint: app.fingerprint, ...appStatus }, bridge: { state: bridge.state, port: bridge.port, version: bridge.snapshot?.version },
           passwordConfigured: Boolean(auth.settings.password), local: local && session.local, lan, networkChanging, networkError, port: server.address().port,
           proxy: proxyStatus(local && session.local),
-          ...(local && session.local ? { compatibility: profileStatus(profile) } : {}),
+          ...(local && session.local ? { compatibility: profileStatus(profile), rememberedDevices: auth.listDevices() } : {}),
+          ...(session.deviceId ? { remembered: true } : {}),
           addresses, diagnostics: bridge.diagnostics,
           performance: [...clients.values()].filter(client => local && session.local || client.sessionId === session.id).map(client => ({ transport: client.socket ? 'websocket' : client.response ? 'http' : 'detached', pending: client.pending, ...client.metrics })) });
       }
@@ -471,7 +508,28 @@ export async function startGateway(options = {}) {
       }
       if (url.pathname === '/api/password' && req.method === 'POST') {
         if (!local || !session.local) return json(res, { error: '请在主电脑设置密码' }, 403);
-        auth.setPassword((await readJson(req)).password); return json(res, { ok: true });
+        auth.setPassword((await readJson(req)).password);
+        disconnectInvalidSessions();
+        return json(res, { ok: true });
+      }
+      if (url.pathname === '/api/devices/revoke' && req.method === 'POST') {
+        if (!local || !session.local) return json(res, { error: '请在主电脑撤销设备授权。' }, 403);
+        const { id } = await readJson(req);
+        if (!auth.revokeDevice(id)) return json(res, { error: '设备已失效或不存在。' }, 404);
+        disconnectInvalidSessions();
+        return json(res, { ok: true });
+      }
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        if (local || session.local) return json(res, { error: '仅远程设备可退出登录。' }, 403);
+        const cookieDevice = secureOrigin && auth.findDevice(req, secureOrigin);
+        const deviceId = session.deviceId || cookieDevice?.id;
+        if (deviceId) auth.revokeDevice(deviceId);
+        auth.sessions.delete(session.id);
+        disconnectInvalidSessions();
+        const cookies = [auth.cookie({ id: '', expires: 0 }, Boolean(secureOrigin))];
+        if (secureOrigin) cookies.push(clearDeviceCookie());
+        res.setHeader('Set-Cookie', cookies);
+        return json(res, { ok: true });
       }
       if (url.pathname === '/api/network' && req.method === 'POST') {
         if (!local || !session.local) return json(res, { error: '请在主电脑管理设备访问。' }, 403);
@@ -651,7 +709,7 @@ export async function startGateway(options = {}) {
   function handleUpgrade(req, socket, head, external = false) {
     try {
       const { url } = access(req, external);
-      const session = auth.getSession(req);
+      const session = auth.getSession(req, url.origin);
       const dotSocket = url.pathname === dotSocketRoute;
       const protocol = `${dotSocket ? 'c2w-dot-v1' : 'c2w-v1'}.${session?.csrf}`;
       const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
@@ -660,7 +718,7 @@ export async function startGateway(options = {}) {
       if (dotSocket) {
         if (!client.dotRelay || client.external !== external || bridge.state !== 'ready' || !dotRelays.canAttach(client.id)) throw new Error('Unauthorized Dot relay');
         const peer = upgradeSocket(req, socket, head, protocol);
-        if (peer) dotRelays.attach(client.id, peer, () => clients.get(client.id) === client && auth.getSession(req) === session);
+        if (peer) dotRelays.attach(client.id, peer, () => clients.get(client.id) === client && auth.getSession(req, url.origin) === session);
         return;
       }
       // A device can return on a new network while the old TCP connection is
@@ -678,7 +736,7 @@ export async function startGateway(options = {}) {
         let body;
         try {
           body = JSON.parse(text);
-          if (auth.getSession(req) !== session) throw new Error('Session expired');
+          if (auth.getSession(req, url.origin) !== session) throw new Error('Session expired');
           if (body?.type === 'probe') { peer.send({ type: 'probe-ok' }); return; }
           if (!body || !Number.isSafeInteger(body.id) || body.id < 1 || body.id <= (client.lastRequestId || 0)) throw new Error('Invalid request');
           client.lastRequestId = body.id;
@@ -697,7 +755,10 @@ export async function startGateway(options = {}) {
   }
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, false));
   proxyServer.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, true));
-  const heartbeat = setInterval(() => { for (const client of clients.values()) if (client.response && !client.response.destroyed) (client.stream || client.response).write(': heartbeat\n\n'); }, 15000);
+  const heartbeat = setInterval(() => {
+    disconnectInvalidSessions();
+    for (const client of clients.values()) if (client.response && !client.response.destroyed) (client.stream || client.response).write(': heartbeat\n\n');
+  }, 15000);
   const reconnect = setInterval(() => { if (['disconnected', 'needs-setup'].includes(bridge.state)) void connect().catch(error => bridge.log('error', error.message)); }, 10000);
   for (const httpServer of [server, proxyServer]) { httpServer.requestTimeout = 120000; httpServer.keepAliveTimeout = 65000; }
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, listenHost, resolve); });

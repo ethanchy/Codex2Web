@@ -54,13 +54,95 @@ test('worker handles entry navigations only; offline response contains no privat
   const html = await offline.text();
   assert.match(html, /重新连接/);
   assert.doesNotMatch(html, /fixture private workspace/);
-  for (const path of ['/api/status', '/api/login', '/api/native', '/api/upload', '/api/socket', '/assets/test.js', 'https://other.example/']) {
+  for (const path of ['/api/status', '/api/login', '/api/pwa-session', '/api/native', '/api/upload', '/api/socket', '/assets/test.js', 'https://other.example/']) {
     assert.equal(request(path), undefined);
   }
   assert.equal(request('/', { method: 'POST' }), undefined);
   assert.equal(request('/', { mode: 'cors' }), undefined);
   assert.equal(request('/', { destination: 'iframe' }), undefined);
   assert.equal(requests, 2);
+});
+
+function loginFixture({ search = '?launch=pwa', standalone = false, status = 204, timeout = false } = {}) {
+  const html = readFileSync(new URL('../web/login.html', import.meta.url), 'utf8');
+  const source = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const calls = [], redirects = [];
+  const form = { hidden: true, querySelector: () => ({}), addEventListener(name, fn) { this[name] = fn; } };
+  const checking = { hidden: true }, password = { focus() { this.focused = true; } };
+  const elements = { 'login-form': form, 'session-check': checking, password,
+    remember: { checked: false, addEventListener: form.addEventListener }, 'remember-option': { hidden: false },
+    'device-label': { hidden: true }, 'device-name': { value: '  tablet  ' } };
+  const window = {}; window.top = window.self = window;
+  let deadline;
+  runInNewContext(source, {
+    URLSearchParams, AbortController, window, navigator: {},
+    document: { getElementById: id => elements[id], querySelector: () => ({}) }, matchMedia: () => ({ matches: standalone }),
+    location: { search, replace: url => redirects.push(url) },
+    setTimeout: fn => { deadline = fn; return 1; }, clearTimeout() {},
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      if (url === '/api/login') return { ok: true, json: async () => ({ ok: true }) };
+      if (timeout) return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('timeout'))));
+      if (status === null) throw new Error('offline');
+      return { status };
+    },
+  });
+  return { calls, redirects, form, checking, password, elements, expire: () => deadline() };
+}
+
+test('device persistence requires a visible, explicitly checked login option', async () => {
+  for (const [checked, hidden] of [[false, false], [true, false], [true, true]]) {
+    const f = loginFixture({ search: '?launch=pwa&checked=1' });
+    f.password.value = 'fixture-only';
+    f.elements['remember-option'].hidden = hidden;
+    f.elements.remember.checked = checked;
+    f.elements.remember.change();
+    assert.equal(f.elements['device-label'].hidden, !checked);
+    await f.form.submit({ preventDefault() {} });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].url, '/api/login');
+    assert.deepEqual(JSON.parse(f.calls[0].init.body), { password: 'fixture-only',
+      ...(checked && !hidden ? { remember: true, deviceName: 'tablet' } : {}) });
+    assert.deepEqual(f.redirects, ['/?launch=pwa&checked=1']);
+  }
+});
+
+test('PWA rechecks an existing session once, without accepting an arbitrary destination or focusing the password field', async () => {
+  for (const options of [{ search: '?launch=pwa&next=https://other.invalid' }, { search: '', standalone: true }]) {
+    const f = loginFixture(options);
+    assert.equal(f.form.hidden, true);
+    assert.equal(f.checking.hidden, false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.calls.length, 1);
+    const [{ url, init }] = f.calls;
+    assert.equal(url, '/api/pwa-session');
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.mode, 'same-origin');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    assert.deepEqual(f.redirects, ['/?launch=pwa&checked=1']);
+    assert.equal(f.form.hidden, true);
+    assert.equal(f.password.focused, undefined);
+  }
+});
+
+test('PWA resumes only on a valid response; failed, expired, or timed-out checks show manual login', async () => {
+  for (const options of [{ status: 401 }, { status: 403 }, { status: 200 }, { status: null }, { timeout: true }]) {
+    const f = loginFixture(options);
+    if (options.timeout) f.expire();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.form.hidden, false);
+    assert.equal(f.checking.hidden, true);
+    assert.deepEqual(f.redirects, []);
+  }
+  const guarded = loginFixture({ search: '?launch=pwa&checked=1', standalone: true });
+  assert.equal(guarded.calls.length, 0);
+  assert.equal(guarded.form.hidden, false);
+  const normal = loginFixture({ search: '' });
+  assert.equal(normal.calls.length, 0);
+  assert.equal(normal.form.hidden, false);
+  assert.equal(normal.password.focused, true);
 });
 
 test('install is a user action, only promoted in a supported secure browser tab', async () => {

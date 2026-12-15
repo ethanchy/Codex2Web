@@ -1,17 +1,74 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex2Web · 连接</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script src="/i18n.js"></script><script src="/theme.js"></script><link rel="stylesheet" href="/dashboard.css"></head>
-<body><main class="login"><header class="heading"><h1>Codex2Web</h1></header><section class="card"><h2>连接主电脑</h2><p>输入在主电脑设置的访问密码。</p><form id="login-form"><label for="password">访问密码</label><input id="password" type="password" autocomplete="current-password" required autofocus><button class="primary" type="submit">连接</button><p id="error" role="alert" hidden></p></form></section></main>
+<body><main class="login"><header class="heading"><h1>Codex2Web</h1></header><section class="card">
+<h2>连接主电脑</h2>
+<p id="session-check" role="status" hidden>正在确认登录状态…</p>
+<form id="login-form" hidden>
+  <p>输入在主电脑设置的访问密码。</p>
+  <label for="password">访问密码</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <div id="remember-option" hidden>
+    <label class="network-consent" for="remember"><input type="checkbox" id="remember" autocomplete="off"><span>记住此设备，30 天内免登录</span></label>
+    <div id="device-label" hidden>
+      <label for="device-name">设备名称（可选）</label>
+      <input id="device-name" type="text" maxlength="40" autocomplete="off" placeholder="例如：我的平板">
+      <p class="hint">仅在个人设备上勾选。可在主电脑的启动中心撤销授权。</p>
+    </div>
+  </div>
+  <button class="primary" type="submit">连接</button>
+  <p id="error" role="alert" hidden></p>
+</form>
+</section></main>
 <script>
-const form = document.querySelector('form');
+const form = document.getElementById('login-form');
+const checking = document.getElementById('session-check');
+const remember = document.getElementById('remember');
+remember.addEventListener('change', () => {
+  document.getElementById('device-label').hidden = !remember.checked;
+});
+const params = new URLSearchParams(location.search);
+const pwa = params.get('launch') === 'pwa' || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const resumeUrl = '/?launch=pwa&checked=1';
+function showLogin() {
+  checking.hidden = true;
+  form.hidden = false;
+  if (!pwa) document.getElementById('password').focus();
+}
+async function restoreSession() {
+  // Make one request from the loaded site, not a reload of the external
+  // navigation. If the cookie disappears during the redirect, stop here.
+  if (!pwa || params.has('checked') || window.top !== window.self) return showLogin();
+  checking.hidden = false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch('/api/pwa-session', {
+      mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+    });
+    if (response.status === 204) { location.replace(resumeUrl); return; }
+  } catch { /* Unavailable gateway or cookie: leave manual login usable. */ }
+  finally { clearTimeout(timer); }
+  showLogin();
+}
 form.addEventListener('submit', async event => {
   event.preventDefault(); const button = form.querySelector('button'); const error = document.querySelector('#error');
   button.disabled = true; button.textContent = '连接中…'; error.hidden = true;
   try {
-    const response = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: document.querySelector('input').value }) });
+    const body = { password: document.getElementById('password').value };
+    if (remember.checked && !document.getElementById('remember-option').hidden) {
+      body.remember = true;
+      body.deviceName = document.getElementById('device-name').value.trim();
+    }
+    const response = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const result = await response.json();
-    if (response.ok) { location.reload(); return; }
+    if (response.ok) {
+      if (pwa) location.replace(resumeUrl);
+      else location.reload();
+      return;
+    }
     error.textContent = result.error || '连接失败，请重试。'; error.hidden = false;
   } catch { error.textContent = '无法连接网关，请检查主电脑和网络。'; error.hidden = false; }
   finally { button.disabled = false; button.textContent = '连接'; }
 });
+void restoreSession();
 </script></body></html>

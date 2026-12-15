@@ -149,12 +149,17 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   assert.equal((await status()).app.running, true);
   assert.equal((await (await post('/api/app/start', {})).json()).state, 'needs-close');
   assert.equal(starts, 1);
-  const remote = gateway.auth.createSession(false);
-  const remoteCredentials = { cookie: `c2w_session=${remote.id}`, csrf: remote.csrf };
+  const remoteSession = () => {
+    const remote = gateway.auth.createSession(false);
+    return { cookie: `c2w_session=${remote.id}`, csrf: remote.csrf };
+  };
+  let remoteCredentials = remoteSession();
   assert.equal((await post('/api/app/start', {}, remoteCredentials)).status, 403);
   assert.equal((await post('/api/network', { enabled: true }, remoteCredentials)).status, 403);
   assert.equal((await post('/api/network', { enabled: true })).status, 400);
   assert.equal((await post('/api/password', { password: 'fixture-only-password' })).status, 200);
+  assert.equal((await post('/api/proxy', { enabled: true, origin: proxyOrigin, port: proxyPort }, remoteCredentials)).status, 401, 'old remote sessions expire with the password');
+  remoteCredentials = remoteSession();
   assert.equal((await post('/api/proxy', { enabled: true, origin: proxyOrigin, port: proxyPort }, remoteCredentials)).status, 403);
   assert.equal((await post('/api/proxy', { enabled: true, origin: proxyOrigin, port: proxyPort })).status, 400);
   assert.equal((await post('/api/proxy', { enabled: true, authorized: true, origin: proxyOrigin, port: proxyPort })).status, 202);
@@ -164,6 +169,11 @@ test('one interface manages App launch, guarded LAN switching and persistent set
   const proxyRoot = await proxyRequest();
   assert.equal(proxyRoot.status, 200);
   assert.match(proxyRoot.body, /连接主电脑/);
+  assert.match(proxyRoot.body, /id="remember-option" hidden/);
+  const insecure = await proxyRequest('/api/login', { method: 'POST', headers: { Origin: proxyOrigin, 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+    body: '{"password":"fixture-only-password","remember":true}' });
+  assert.equal(insecure.status, 403);
+  assert.equal(insecure.headers['set-cookie'], undefined);
   assert.equal(proxyRoot.headers['set-cookie'], undefined, 'external proxy never receives an automatic local session');
   assert.equal((await proxyRequest('/', { host: `127.0.0.1:${proxyPort}` })).status, 403, 'external listener rejects a forged local Host');
   const login = await proxyRequest('/api/login', { method: 'POST', headers: { Origin: proxyOrigin, 'Content-Type': 'application/json' }, body: '{"password":"fixture-only-password"}' });

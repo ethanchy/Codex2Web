@@ -37,6 +37,7 @@
           </div>
           <div class="actions">
             <button id="install-pwa" class="secondary" type="button" hidden>安装应用</button>
+            <button id="forget-device" class="secondary" type="button" hidden>退出并忘记此设备</button>
             <button id="app-action" class="primary" disabled>检测中</button>
             <a id="open-workspace" class="primary" href="/codex/index.html" target="_blank" rel="noopener noreferrer" hidden>打开工作区 <span aria-hidden="true">↗</span></a>
             <button id="stop-open" class="stop-button" type="button" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v8M7 5.5a8 8 0 1 0 10 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>停止网关</button>
@@ -103,6 +104,12 @@
           <p class="hint">不要把公网隧道继续指向管理员入口 4237；公网地址必须与浏览器实际打开的协议、域名和端口完全一致。</p>
           <p id="proxy-feedback" class="feedback" role="status" hidden></p>
         </div>
+      </details>
+      <details id="devices-panel" class="proxy-panel" hidden>
+        <summary><strong>已记住的设备</strong><span class="badge muted" id="devices-count">0</span></summary>
+        <p class="hint">撤销后，该设备的连接会断开，下次需要重新输入密码。</p>
+        <div id="devices-list"></div>
+        <p id="devices-feedback" class="feedback" role="status" hidden></p>
       </details>
     </aside>
   </div>

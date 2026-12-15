@@ -202,6 +202,145 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.ok(startupStats.performance.some(client => client.startup?.desktopCalls === 4 && client.startup.coalescedBatches === 3));
 });
 
+function externalRequest(proxyPort) {
+  return (pathname, { method = 'GET', headers = {}, body = '' } = {}) => new Promise((resolve, reject) => {
+    // The restart test reuses the port, not the old gateway's keep-alive sockets.
+    const req = http.request({ hostname: '127.0.0.1', port: proxyPort, path: pathname, method, agent: false,
+      headers: { Host: 'external.example:60237', ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}), ...headers } }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk));
+      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject); if (body) req.write(body); req.end();
+  });
+}
+
+test('remembered HTTPS devices restore only at entry, survive restart and can be revoked separately', async t => {
+  const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(work, 'remember-'));
+  let gateway;
+  t.after(async () => {
+    await gateway?.stop();
+    if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const asarPath = path.join(dir, 'app.asar'), settings = path.join(dir, 'settings.json');
+  writeAsar(asarPath, { 'webview/index.html': '<html><head></head><body>fixture</body></html>' });
+  const password = 'fixture-proxy-password', origin = 'https://external.example:60237', port = await availablePort();
+  const setup = new Auth(settings);
+  setup.setPassword(password);
+  setup.setProxy({ enabled: true, origin, port });
+  const start = () => startGateway({ port: 0, dataRoot: dir, bridge: new Bridge(), app: { asarPath, version: 'fixture', fingerprint: 'fixture' } });
+  const request = externalRequest(port);
+  const post = (pathname, body, headers = {}) => request(pathname, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...headers } });
+  const get = (pathname, cookie) => request(pathname, { headers: { Cookie: cookie } });
+  const login = (deviceName, headers = {}) => post('/api/login', { password, remember: true, deviceName }, { Origin: origin, ...headers });
+  const value = cookie => cookie.split(';')[0];
+  gateway = await start();
+  const page = await request('/?launch=pwa');
+  assert.match(page.body, /id="remember-option">/);
+  assert.doesNotMatch(page.body, /<input[^>]*id="remember"[^>]*checked/);
+  assert.equal((await post('/api/login', { password, remember: true })).status, 403);
+  assert.equal((await login('tablet', { Origin: 'https://other.example' })).status, 403);
+  assert.equal((await post('/api/login', { password: 'invalid', remember: true }, { Origin: origin })).status, 401);
+  assert.equal((await login('x'.repeat(41))).status, 400);
+  assert.equal(gateway.auth.listDevices().length, 0);
+  const ordinary = await post('/api/login', { password }, { Origin: origin });
+  assert.equal(ordinary.headers['set-cookie'].length, 1);
+  const first = await login('tablet');
+  assert.equal(first.status, 200);
+  const [short, long] = first.headers['set-cookie'];
+  assert.match(short, /^c2w_session=.*Max-Age=86400; Secure$/);
+  assert.match(long, /^__Host-c2w_device=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=2592000; Secure$/);
+  const token = value(long), both = value(short) + '; ' + token;
+  const second = (await login('phone')).headers['set-cookie'].map(value).join('; ');
+  const raw = fs.readFileSync(settings, 'utf8');
+  for (const secret of [password, token.split('=')[1], value(short).split('=')[1]]) assert.equal(raw.includes(secret), false);
+  await gateway.stop();
+  gateway = await start();
+  assert.equal((await get('/api/pwa-session', value(ordinary.headers['set-cookie'][0]))).status, 401);
+  assert.equal((await get('/api/pwa-session', value(short))).status, 401);
+  assert.equal((await get('/api/pwa-session', '__Host-c2w_device=' + '0'.repeat(64))).status, 401);
+  assert.equal((await get('/api/status', both)).status, 401);
+  assert.equal((await post('/api/connect', {}, { Cookie: token, Origin: origin })).status, 401);
+  const restored = await get('/api/pwa-session', both);
+  assert.equal(restored.status, 204);
+  assert.equal(restored.headers['set-cookie'].length, 1);
+  const renewed = value(restored.headers['set-cookie'][0]);
+  assert.match(renewed, /^c2w_session=/);
+  assert.notEqual(renewed, value(short));
+  assert.equal(value((await get('/?launch=pwa', token)).headers['set-cookie'][0]), renewed);
+  assert.equal((await get('/?launch=pwa', renewed)).headers.location, '/codex/index.html');
+  assert.equal(fs.readFileSync(settings, 'utf8'), raw, 'launch does not refresh or rewrite authorizations');
+  const remote = JSON.parse((await get('/api/status', renewed)).body);
+  assert.equal(remote.local, false);
+  assert.equal(remote.remembered, true);
+  assert.equal(remote.rememberedDevices, undefined);
+  const owner = value((await fetch(gateway.address)).headers.get('set-cookie'));
+  const state = await (await fetch(gateway.address + '/api/status', { headers: { Cookie: owner } })).json();
+  assert.deepEqual(state.rememberedDevices.map(d => d.name), ['tablet', 'phone']);
+  const device = state.rememberedDevices[0];
+  assert.deepEqual(Object.keys(device).sort(), ['created', 'expires', 'id', 'name']);
+  const revoke = '/api/devices/revoke', body = { id: device.id };
+  assert.equal((await post(revoke, body, { Cookie: renewed, Origin: origin, 'X-C2W-CSRF': remote.csrf })).status, 403);
+  const manage = (route, data, csrf) => fetch(gateway.address + route, { method: 'POST', body: JSON.stringify(data),
+    headers: { Cookie: owner, 'Content-Type': 'application/json', 'X-C2W-CSRF': csrf } });
+  assert.equal((await manage(revoke, body, 'wrong')).status, 403);
+  assert.equal((await manage(revoke, body, state.csrf)).status, 200);
+  assert.equal((await get('/api/status', renewed)).status, 401);
+  assert.equal((await get('/api/pwa-session', both)).status, 401);
+  const launch = await get('/?launch=pwa', second);
+  assert.equal(launch.status, 302);
+  const phone = value(launch.headers['set-cookie'][0]);
+  const { csrf } = JSON.parse((await get('/api/status', phone)).body);
+  assert.equal((await post('/api/logout', {}, { Origin: origin, Cookie: phone })).status, 403);
+  const logout = await post('/api/logout', {}, { Origin: origin, Cookie: phone, 'X-C2W-CSRF': csrf });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.headers['set-cookie'].length, 2);
+  for (const cookie of logout.headers['set-cookie']) assert.match(cookie, /Max-Age=0/);
+  assert.equal((await get('/api/pwa-session', second)).status, 401);
+  assert.deepEqual(new Auth(settings).listDevices(), []);
+  const last = (await login('tablet')).headers['set-cookie'].map(value).join('; ');
+  assert.equal((await manage('/api/password', { password: 'new-fixture-password' }, state.csrf)).status, 200);
+  assert.equal((await get('/api/pwa-session', last)).status, 401);
+  assert.deepEqual(new Auth(settings).listDevices(), []);
+});
+
+test('remembered authorization never slides, crosses origins, or grants local access', t => {
+  const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(work, 'remember-expiry-'));
+  t.after(() => {
+    if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const file = path.join(dir, 'settings.json'), origin = 'https://external.example:60237';
+  const auth = new Auth(file), day = 86400000, start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  auth.setPassword('fixture-password');
+  const { cookie, device } = auth.remember({ headers: {} }, origin);
+  const req = { headers: { cookie: cookie.split(';')[0] } };
+  assert.throws(() => auth.createSession(true, device));
+  assert.equal(auth.restoreDevice(req, 'https://external.example'), undefined);
+  assert.equal(auth.restoreDevice(req, 'http://external.example:60237'), undefined);
+  const session = auth.restoreDevice(req, origin);
+  assert.equal(session.local, false);
+  assert.equal(session.expires, start + day);
+  const short = { headers: { cookie: auth.cookie(session, true).split(';')[0] } };
+  assert.equal(auth.getSession(short, 'https://other.example'), null);
+  now += day;
+  assert.equal(auth.getSession(short, origin), null);
+  assert.notEqual(auth.restoreDevice(req, origin).id, session.id);
+  now = start + 30 * day - 5000;
+  const last = auth.restoreDevice(req, origin);
+  assert.equal(last.expires, start + 30 * day);
+  assert.match(auth.cookie(last, true), /Max-Age=5;/);
+  now += 5000;
+  assert.equal(auth.getSession({ headers: { cookie: 'c2w_session=' + last.id } }, origin), null);
+  assert.equal(auth.restoreDevice(req, origin), undefined);
+  assert.deepEqual(new Auth(file).listDevices(), []);
+});
+
 test('external proxy listener authenticates HTTP and WebSocket clients without granting local trust', async t => {
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'proxy-transport-'));
@@ -236,14 +375,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
     if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const request = (pathname, { method = 'GET', headers = {}, body = '' } = {}) => new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port: proxyPort, path: pathname, method,
-      headers: { Host: 'external.example:60237', ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}), ...headers } }, res => {
-      const chunks = []; res.on('data', chunk => chunks.push(chunk));
-      res.once('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
-    });
-    req.on('error', reject); if (body) req.write(body); req.end();
-  });
+  const request = externalRequest(proxyPort);
   const manifestPage = await request('/manifest.webmanifest');
   assert.equal(manifestPage.status, 200);
   assert.match(manifestPage.headers['content-type'], /^application\/manifest\+json/);
@@ -269,11 +401,31 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.match(loginPage.body, /id="login-form"/);
   assert.match(loginPage.body, /rel="manifest" href="\/manifest.webmanifest"/);
   assert.doesNotMatch(loginPage.body, /__C2W_CONFIG__/);
+  const anonymousCheck = await request('/api/pwa-session');
+  assert.equal(anonymousCheck.status, 401);
+  assert.equal(anonymousCheck.headers['set-cookie'], undefined);
+  assert.equal(anonymousCheck.headers['cache-control'], 'no-store');
   assert.equal((await request('/codex/index.html')).status, 302);
   const login = await request('/api/login', { method: 'POST', headers: { Origin: proxyOrigin, 'Content-Type': 'application/json' }, body: '{"password":"fixture-proxy-password"}' });
   assert.equal(login.status, 200);
   assert.match(login.headers['set-cookie'][0], /; Secure$/);
   const cookie = login.headers['set-cookie'][0].split(';')[0];
+  assert.match(login.headers['set-cookie'][0], /HttpOnly; SameSite=Strict; Max-Age=86400; Secure/);
+  const original = gateway.auth.getSession({ headers: { cookie } });
+  const expires = original.expires;
+  const check = await request('/api/pwa-session', { headers: { Cookie: cookie } });
+  assert.equal(check.status, 204);
+  assert.equal(check.body, '');
+  assert.equal(check.headers['set-cookie'], undefined);
+  assert.equal(check.headers['cache-control'], 'no-store');
+  assert.equal(gateway.auth.getSession({ headers: { cookie } }), original);
+  assert.equal(original.expires, expires);
+  assert.equal((await request('/api/pwa-session', { headers: { Cookie: cookie, Origin: 'https://other.invalid' } })).status, 403);
+  assert.equal((await request('/?launch=pwa&checked=1', { headers: { Cookie: cookie } })).headers.location, '/codex/index.html');
+  const expired = gateway.auth.createSession(false);
+  expired.expires = Date.now() - 1000;
+  assert.equal((await request('/api/pwa-session', { headers: { Cookie: 'c2w_session=' + expired.id } })).status, 401);
+  assert.equal((await request('/api/pwa-session', { headers: { Cookie: 'c2w_session=unknown' } })).status, 401);
   const launch = await request(manifest.start_url + '&next=https://evil.invalid', { headers: { Cookie: cookie } });
   assert.equal(launch.status, 302);
   assert.equal(launch.headers.location, '/codex/index.html');
