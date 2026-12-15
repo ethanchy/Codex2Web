@@ -7,6 +7,14 @@
   <p>输入在主电脑设置的访问密码。</p>
   <label for="password">访问密码</label>
   <input id="password" type="password" autocomplete="current-password" required>
+  <div id="remember-option" hidden>
+    <label class="network-consent" for="remember"><input type="checkbox" id="remember" autocomplete="off"><span>记住此设备，30 天内免登录</span></label>
+    <div id="device-label" hidden>
+      <label for="device-name">设备名称（可选）</label>
+      <input id="device-name" type="text" maxlength="40" autocomplete="off" placeholder="例如：我的平板">
+      <p class="hint">仅在个人设备上勾选。可在主电脑的启动中心撤销授权。</p>
+    </div>
+  </div>
   <button class="primary" type="submit">连接</button>
   <p id="error" role="alert" hidden></p>
 </form>
@@ -14,6 +22,10 @@
 <script>
 const form = document.getElementById('login-form');
 const checking = document.getElementById('session-check');
+const remember = document.getElementById('remember');
+remember.addEventListener('change', () => {
+  document.getElementById('device-label').hidden = !remember.checked;
+});
 const params = new URLSearchParams(location.search);
 const pwa = params.get('launch') === 'pwa' || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const resumeUrl = '/?launch=pwa&checked=1';
@@ -42,7 +54,12 @@ form.addEventListener('submit', async event => {
   event.preventDefault(); const button = form.querySelector('button'); const error = document.querySelector('#error');
   button.disabled = true; button.textContent = '连接中…'; error.hidden = true;
   try {
-    const response = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: document.querySelector('input').value }) });
+    const body = { password: document.getElementById('password').value };
+    if (remember.checked && !document.getElementById('remember-option').hidden) {
+      body.remember = true;
+      body.deviceName = document.getElementById('device-name').value.trim();
+    }
+    const response = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const result = await response.json();
     if (response.ok) {
       if (pwa) location.replace(resumeUrl);

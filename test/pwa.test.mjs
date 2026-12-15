@@ -67,25 +67,45 @@ function loginFixture({ search = '?launch=pwa', standalone = false, status = 204
   const html = readFileSync(new URL('../web/login.html', import.meta.url), 'utf8');
   const source = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
   const calls = [], redirects = [];
-  const form = { hidden: true, addEventListener(name, fn) { this[name] = fn; } };
+  const form = { hidden: true, querySelector: () => ({}), addEventListener(name, fn) { this[name] = fn; } };
   const checking = { hidden: true }, password = { focus() { this.focused = true; } };
-  const elements = { 'login-form': form, 'session-check': checking, password };
+  const elements = { 'login-form': form, 'session-check': checking, password,
+    remember: { checked: false, addEventListener: form.addEventListener }, 'remember-option': { hidden: false },
+    'device-label': { hidden: true }, 'device-name': { value: '  tablet  ' } };
   const window = {}; window.top = window.self = window;
   let deadline;
   runInNewContext(source, {
     URLSearchParams, AbortController, window, navigator: {},
-    document: { getElementById: id => elements[id] }, matchMedia: () => ({ matches: standalone }),
+    document: { getElementById: id => elements[id], querySelector: () => ({}) }, matchMedia: () => ({ matches: standalone }),
     location: { search, replace: url => redirects.push(url) },
     setTimeout: fn => { deadline = fn; return 1; }, clearTimeout() {},
     fetch: async (url, init) => {
       calls.push({ url, init });
+      if (url === '/api/login') return { ok: true, json: async () => ({ ok: true }) };
       if (timeout) return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('timeout'))));
       if (status === null) throw new Error('offline');
       return { status };
     },
   });
-  return { calls, redirects, form, checking, password, expire: () => deadline() };
+  return { calls, redirects, form, checking, password, elements, expire: () => deadline() };
 }
+
+test('device persistence requires a visible, explicitly checked login option', async () => {
+  for (const [checked, hidden] of [[false, false], [true, false], [true, true]]) {
+    const f = loginFixture({ search: '?launch=pwa&checked=1' });
+    f.password.value = 'fixture-only';
+    f.elements['remember-option'].hidden = hidden;
+    f.elements.remember.checked = checked;
+    f.elements.remember.change();
+    assert.equal(f.elements['device-label'].hidden, !checked);
+    await f.form.submit({ preventDefault() {} });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].url, '/api/login');
+    assert.deepEqual(JSON.parse(f.calls[0].init.body), { password: 'fixture-only',
+      ...(checked && !hidden ? { remember: true, deviceName: 'tablet' } : {}) });
+    assert.deepEqual(f.redirects, ['/?launch=pwa&checked=1']);
+  }
+});
 
 test('PWA rechecks an existing session once, without accepting an arbitrary destination or focusing the password field', async () => {
   for (const options of [{ search: '?launch=pwa&next=https://other.invalid' }, { search: '', standalone: true }]) {

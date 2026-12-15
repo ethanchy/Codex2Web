@@ -168,6 +168,15 @@ dialog::backdrop { background: #172a2266; backdrop-filter: blur(2px); }
 .login h1 { font-size: 28px; }
 .login label { margin-top: 16px; }
 .login .primary { width: 100%; margin-top: 14px; }
+.login .network-consent { font-size: 14px; color: var(--text); align-items: center; }
+.login .network-consent input { width: 18px; height: 18px; margin: 0; }
+#device-label .hint { margin: 8px 0 0; }
+#devices-list { max-height: 32vh; overflow-y: auto; }
+.remembered-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; }
+.remembered-device + .remembered-device { border-top: 1px solid var(--border); }
+.remembered-device > div { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.remembered-device .hint { display: block; margin-top: 3px; }
+.remembered-device button { flex: none; }
 #error { color: #a23929; }
 @media (min-width: 1800px) {
   .storage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

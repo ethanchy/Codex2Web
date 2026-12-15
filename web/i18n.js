@@ -8,6 +8,17 @@
     try { localStorage.setItem(key, language); } catch {}
   }
   const messages = {
+    '记住此设备，30 天内免登录': 'Remember this device for 30 days',
+    '设备名称（可选）': 'Device name (optional)', '例如：我的平板': 'For example: My tablet',
+    '仅在个人设备上勾选。可在主电脑的启动中心撤销授权。': 'Only use this on a personal device. You can revoke access on the host PC.',
+    '已记住的设备': 'Remembered devices', '撤销': 'Revoke', '到期时间：': 'Expires: ',
+    '撤销后，该设备的连接会断开，下次需要重新输入密码。': 'Revoking access disconnects this device and requires its password next time.',
+    '撤销该设备的免登录授权？': 'Revoke access for this device?', '设备授权已撤销。': 'Device access revoked.',
+    '退出并忘记此设备': 'Sign out and forget this device',
+    '退出并忘记此设备？下次连接需要重新输入密码。': 'Sign out and forget this device? You will need the password next time.',
+    '记住设备的选项无效。': 'Invalid device settings.', '请通过已配置的 HTTPS 地址记住此设备。': 'Use the configured HTTPS address to remember this device.',
+    '请在主电脑撤销设备授权。': 'Revoke device access on the host PC.', '设备已失效或不存在。': 'This device has expired or no longer exists.',
+    '已记住的设备达到上限，请在主电脑撤销旧设备后重试。': 'Device limit reached. Revoke an old device on the host PC and try again.',
     '正在确认登录状态…': 'Checking your session…',
     '安装应用': 'Install app', '点击“打开工作区”在当前窗口继续。': 'Select “Open workspace” to continue in this window.',
     '资源适配': 'Resource compatibility', '预加载': 'Preloads', '已回退': 'Fallback',

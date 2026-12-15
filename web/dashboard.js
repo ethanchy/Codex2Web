@@ -11,6 +11,7 @@ let requestedProxy;
 let storageState, storageRequest, cacheBusy = false;
 let addressState = '';
 let proxyFormState = '';
+let deviceListState = '';
 const $ = selector => document.querySelector(selector);
 const standalone = globalThis.matchMedia?.('(display-mode: standalone)')?.matches || globalThis.navigator?.standalone === true;
 if (standalone) {
@@ -50,9 +51,47 @@ function unavailable(error) {
 async function post(url, body = {}) {
   return request(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': csrf }, body: JSON.stringify(body) });
 }
+function renderDevices(data) {
+  const devices = data.local ? data.rememberedDevices || [] : [];
+  $('#forget-device').hidden = data.local || !data.remembered;
+  $('#devices-panel').hidden = !data.local || !devices.length;
+  const key = JSON.stringify(devices);
+  if (key === deviceListState) return;
+  deviceListState = key;
+  $('#devices-count').textContent = String(devices.length);
+  const list = $('#devices-list');
+  list.replaceChildren();
+  for (const device of devices) {
+    const row = document.createElement('div'), info = document.createElement('div');
+    row.className = 'remembered-device';
+    const title = document.createElement('strong');
+    title.translate = false;
+    title.textContent = (device.name || 'Codex2Web') + ' · ' + device.id.slice(-6);
+    const time = document.createElement('span');
+    time.className = 'hint';
+    time.textContent = '到期时间：' + new Date(device.expires).toLocaleString();
+    const revoke = document.createElement('button');
+    revoke.type = 'button'; revoke.className = 'secondary small'; revoke.textContent = '撤销';
+    revoke.onclick = async () => {
+      const prompt = '撤销该设备的免登录授权？';
+      if (!window.confirm((globalThis.__C2W_I18N__?.t(prompt) || prompt) + '\n' + title.textContent)) return;
+      revoke.disabled = true;
+      try {
+        await post('/api/devices/revoke', { id: device.id });
+        feedback('#devices-feedback', '设备授权已撤销。');
+        await status();
+      } catch (error) { feedback('#devices-feedback', error.message); }
+      finally { revoke.disabled = false; }
+    };
+    info.append(title, time);
+    row.append(info, revoke);
+    list.append(row);
+  }
+}
 function render(data) {
   const recovered = gatewayOffline; gatewayOffline = false;
   current = data; csrf = data.csrf;
+  renderDevices(data);
   $('#gateway-state').textContent = '网关运行中';
   $('#gateway-recovery').hidden = true;
   $('#stop-open').disabled = false;
@@ -222,6 +261,13 @@ async function status() {
   return statusRequest;
 }
 $('#retry-gateway').onclick = () => status();
+$('#forget-device').onclick = async () => {
+  const prompt = '退出并忘记此设备？下次连接需要重新输入密码。';
+  if (!window.confirm(globalThis.__C2W_I18N__?.t(prompt) || prompt)) return;
+  $('#forget-device').disabled = true;
+  try { await post('/api/logout'); location.replace('/'); }
+  catch (error) { $('#forget-device').disabled = false; unavailable(error); }
+};
 $('#app-action').onclick = async () => {
   if (busy) return;
   busy = true; render(current); feedback('#action-message', '正在检测连接…');
