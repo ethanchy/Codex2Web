@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Codex2Web",
+  "short_name": "Codex2Web",
+  "description": "在当前设备上连接主电脑的 Codex 工作区。",
+  "lang": "zh-CN",
+  "start_url": "/?launch=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -185,6 +185,22 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   client = await new CdpClient(pages.find(page => page.id === target.targetId).webSocketDebuggerUrl).connect();
   await client.command('Page.enable');
   await until(() => client.evaluate('Boolean(window.__C2W_I18N__&&window.__C2W_THEME__)'));
+  await t.test('PWA manifest, launcher icons and service worker are available on the gateway', async () => {
+    await until(() => client.evaluate('Boolean(navigator.serviceWorker?.controller)'));
+    const info = await client.evaluate(`(async()=>{
+      const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href)).json();
+      const icons = await Promise.all(manifest.icons.map(async icon => {
+        const image = new Image(); image.src = icon.src; await image.decode();
+        return [image.naturalWidth,image.naturalHeight];
+      }));
+      return {display:manifest.display,scope:manifest.scope,start:manifest.start_url,icons,
+        cacheCount:(await caches.keys()).length, worker:new URL(navigator.serviceWorker.controller.scriptURL).pathname};
+    })()`);
+    assert.deepEqual(info,{display:'standalone',scope:'/',start:'/?launch=pwa',icons:[[192,192],[512,512],[512,512]],cacheCount:0,worker:'/sw.js'});
+    const result = await client.command('Page.getAppManifest');
+    assert.deepEqual(result.errors.filter(error => error.critical), []);
+    assert.equal(new URL(result.url).pathname, '/manifest.webmanifest');
+  });
   assert.equal(await client.evaluate('window.__C2W_I18N__.language===window.__C2W_I18N__.detect(navigator.language)'), true, 'first visit detects the browser language');
   await client.evaluate('window.__C2W_I18N__.setLanguage("zh-CN")');
   await until(() => client.evaluate('Boolean(document.querySelector("#open-workspace") && !document.querySelector("#open-workspace").hidden)'));

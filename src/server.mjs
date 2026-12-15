@@ -17,6 +17,7 @@ import { upgradeSocket } from './websocket.mjs';
 import { DeliveryHistory } from './delivery-history.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
+import { pwaIcon } from './pwa-icon.mjs';
 import { normalizeSideChatState, sideChatStateKey } from './side-chat-state.mjs';
 import { normalizeRecentConversation, recentInitialRoute } from './recent-conversation.mjs';
 import { fileTreeVariant, fileTreeImports, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
@@ -30,6 +31,15 @@ const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const clientPattern = /^[a-f0-9-]{36}$/;
 const unzip = promisify(gunzip);
 const { version } = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+const pwaHead = '<link rel="manifest" href="/manifest.webmanifest">' +
+  '<link rel="apple-touch-icon" href="/pwa/icon-192.png">' +
+  '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">' +
+  '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191919">' +
+  '<meta name="mobile-web-app-capable" content="yes">' +
+  '<meta name="apple-mobile-web-app-capable" content="yes">' +
+  `<script defer src="/pwa.js?v=${version}"></script>`;
+const pwaFiles = new Map([['/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  ['/sw.js', mime['.js']], ['/pwa.js', mime['.js']]]);
 
 async function readBody(req, max = 8 * 1024 * 1024) {
   const chunks = []; let bytes = 0;
@@ -350,8 +360,27 @@ export async function startGateway(options = {}) {
         session = auth.createSession(local); res.setHeader('Set-Cookie', auth.cookie(session, external && url.protocol === 'https:')); return json(res, { ok: true });
       }
       if (url.pathname === '/') {
+        // A launch after login reloads the same URL. Only redirect to our own
+        // workspace, and only when it can be served without bouncing back.
+        if (req.method === 'GET' && url.searchParams.get('launch') === 'pwa' && session && bridge.state === 'ready') {
+          res.writeHead(302, { Location: '/codex/index.html', 'Cache-Control': 'no-store' }); return res.end();
+        }
         res.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store' });
-        return res.end(fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html')));
+        const page = fs.readFileSync(path.join(PROJECT_ROOT, 'web', session ? 'index.html' : 'login.html'), 'utf8');
+        return res.end(page.replace('</head>', pwaHead + '</head>'));
+      }
+      // Android can fetch the manifest and launcher icons without cookies.
+      // Only these exact resources are public, after the normal Host checks.
+      if (req.method === 'GET' && pwaFiles.has(url.pathname)) {
+        const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
+        const value = await assets.get('pwa:' + version + ':' + url.pathname, () => fs.promises.readFile(file));
+        return sendResource(req, res, value, pwaFiles.get(url.pathname), 'no-cache');
+      }
+      const icon = /^\/pwa\/icon-(192|512)\.png$/.exec(url.pathname);
+      if (req.method === 'GET' && icon) {
+        const size = Number(icon[1]), reader = archive;
+        const value = await assets.get(`${app.fingerprint}:pwa-icon:${size}`, () => pwaIcon(reader, size));
+        return sendResource(req, res, value, mime['.png'], 'public, max-age=86400');
       }
       if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
@@ -577,6 +606,9 @@ export async function startGateway(options = {}) {
             ...(profile.sideBindings ? { sideChatBindings: profile.sideBindings } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
+          if (relative === 'index.html') {
+            html = html.replace(/<link\b[^>]*\brel=["']manifest["'][^>]*>/gi, '').replace('</head>', pwaHead + '</head>');
+          }
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
           const base = `/codex/_v/${encodeURIComponent(app.fingerprint)}/_cache/${cacheVersion}/`;
