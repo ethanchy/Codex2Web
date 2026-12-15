@@ -12,6 +12,11 @@ let storageState, storageRequest, cacheBusy = false;
 let addressState = '';
 let proxyFormState = '';
 const $ = selector => document.querySelector(selector);
+const standalone = globalThis.matchMedia?.('(display-mode: standalone)')?.matches || globalThis.navigator?.standalone === true;
+if (standalone) {
+  $('#open-workspace').target = '_self';
+  $('#open-workspace').querySelector('span')?.remove();
+}
 const feedback = (selector, message) => { $(selector).textContent = message; $(selector).hidden = !message; };
 class GatewayUnavailable extends Error {}
 async function request(url, options = {}) {
@@ -62,6 +67,7 @@ function render(data) {
   $('#app-action').textContent = connecting ? '连接中…' : '启动并连接';
   $('#step-title').textContent = connected ? 'Codex App 已连接' : connecting ? '正在连接 Codex App' : data.app.running ? '需要重开 Codex App' : 'Codex App 尚未运行';
   $('#state-text').textContent = connected ? '点击“打开工作区”会新开标签页，在侧边栏选择现有聊天。此页面可继续管理网关。' : connecting ? '连接完成后可打开工作区。' : data.app.running ? '任务结束后，保存工作并完全退出 App。保留此网页，再点“启动并连接”。' : '点击“启动并连接”，由网关打开桌面 App。';
+  if (connected && standalone) $('#state-text').textContent = '点击“打开工作区”在当前窗口继续。';
   if (!data.local && !connected) { $('#step-title').textContent = '等待主电脑连接'; $('#state-text').textContent = '请在主电脑的启动页面连接 Codex App。'; }
   $('#app-state').innerHTML = `<i class="dot ${data.app.running ? 'good' : ''}"></i>${data.app.running ? 'App 已运行' : 'App 未运行'}`;
   $('#version').textContent = data.app.version;
