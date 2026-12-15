@@ -28,6 +28,12 @@ test('26.1209 only falls back to the official tree for an initial, pending works
   assert.equal(render({ ...tree, showChanges: true }), null);
   assert.equal(render({ ...tree, comparisonTarget: { source: 'last-turn' } }), null);
   assert.equal(render(null), null);
+  const repacked = source.replace('u=(0,l._U)(tn,h)', 'u=l._U(tn,h)').replace('!tr(d.', '!changed(d.')
+    .replace('const o=t', 'function changed(a,b){return a.source===b.source&&a.baseBranch===b.baseBranch&&a.commitSha===b.commitSha}const o=t');
+  const next = runInNewContext(renderTreeWhileGitLoads(Buffer.from(repacked), 'assets/async/repacked.js').toString()).lvap;
+  assert.equal(next(tree), tree.root);
+  assert.equal(next(tree, { entries: 'ready' }), 'ready');
+  assert.equal(next({ ...tree, showChanges: true }), null);
   for (const input of [source.replace('tr(d.', 'other(d.'), source.repeat(2)]) {
     const raw = Buffer.from(input);
     assert.equal(renderTreeWhileGitLoads(raw, file), raw);

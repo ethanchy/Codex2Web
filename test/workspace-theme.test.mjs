@@ -4,10 +4,13 @@ import { runInNewContext } from 'node:vm';
 import { useBrowserTheme, workspaceThemeChunk } from '../src/workspace-theme.mjs';
 import { themeFixture } from './helpers/theme-fixture.mjs';
 
-test('workspace appearance follows browser changes without subscribing to Desktop', () => {
-  const bytes = Buffer.from(themeFixture);
+for (const [callStyle, source] of [
+  ['indirect', themeFixture],
+  ['direct', themeFixture.replace('return(0,u.We)(e)', 'return u.next(e)').replace('(0,u.PN)()', 'u.read()')],
+]) test('workspace appearance follows browser changes without subscribing to Desktop: ' + callStyle, () => {
+  const bytes = Buffer.from(source);
   const hook = useBrowserTheme(bytes).toString('utf8');
-  assert.equal(bytes.toString(), themeFixture);
+  assert.equal(bytes.toString(), source);
   for (const desktop of ['light', 'dark']) {
     let browser = desktop === 'light' ? 'dark' : 'light', current, unsubscribe;
     const listeners = new Set();
