@@ -68,7 +68,7 @@ export class DesktopBridge extends EventEmitter {
         });
         try {
           const sync = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'side-chat-sync.js'), 'utf8');
-          const hints = { coreChunks: profile?.sideChunks, tabChunks: profile?.tabChunks };
+          const hints = { coreChunks: profile?.sideChunks, tabChunks: profile?.tabChunks, bindings: profile?.sideBindings };
           await client.evaluate(sync + '\nObject.assign(globalThis.__codex2webInstallSideChatSync, ' + JSON.stringify(hints) + ');void 0;');
         }
         catch (error) { this.log('info', `侧边聊天同步适配器未加载：${error.message}`); }

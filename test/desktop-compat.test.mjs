@@ -15,7 +15,7 @@ const recent = { routeKind: 'local-thread', conversationId: id, routeConversatio
   pathname: '/local/' + id, routeTemplate: '/local/:conversationId', search: '', hostId: 'local' };
 
 // Synthetic repacks deliberately have different IDs, hashes and fingerprints.
-function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = false, noRoute = false } = {}) {
+function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = false, noRoute = false, split = false, wrongImport = false } = {}) {
   const data = {}, refs = [], hash = (12345678 + offset).toString(16).padStart(10, '0');
   const loader = 'assets/123.' + hash + '.js';
   const chunk = (num, body, big = false) => {
@@ -26,14 +26,17 @@ function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = f
     return file;
   };
   const dot = 'BCjz:(function(e,t,n){/*chatgpt_pubsub_topic_subscribed chatgpt_pubsub_transport_opened*/class T{getTopic(e){let t=this.topics.get(e);return t}async open(){let t=await this.getUrl();let n=new WebSocket(t);this.socket=n,n.open()}}}),Abcd:(function(e,t,n){})';
-  const main = chunk(10, '{XXJV:(function(){}),QcW8:(function(){}),' + (brokenDot ? dot.replace('this.socket=n', 'this.socket=q') : dot) +
-    '};/* .startup-loader "calpico-chatgpt-messaging" /celsius/ws/user */' + (brokenTheme ? '' : themeFixture), true);
+  const provider = split ? dot.replace('class T', 'n.d(t,{},{fresh:function(a,b,c){return client(b,c).getTopic(a)}});class T') : dot;
+  const main = chunk(10, '{XXJV:(function(){}),QcW8:(function(){}),' + (brokenDot ? provider.replace('this.socket=n', 'this.socket=q') : provider) +
+    (split ? '};/* .startup-loader */' : '};/* .startup-loader "calpico-chatgpt-messaging" /celsius/ws/user */') + (brokenTheme ? '' : themeFixture), true);
+  if (split) chunk(21, '{Chat(e,t,r){var svc=r("' + (wrongImport ? 'fake' : 'BCjz') +
+    '");return svc.fresh(topic??("all"===type?"calpico-chatgpt-messaging-all":"calpico-chatgpt-messaging"),()=>api.safeGet("/celsius/ws/user",{}).then(e=>e.websocket_url),key)}}');
   const tree = chunk(11, `{lvap(t,e,i){let u=(0,l._U)(tn,h);let d=void 0===u?p:u;if(void 0===d||void 0===u&&h?.showChanges&&null!=h.comparisonTarget&&null!=d&&!tr(d.comparison,h.comparisonTarget))return null;return(0,n.jsx)(x.b,{...o,includeHidden:!0})}}`);
   const routeSource = '{tSEg:(function(e,t,n){return "RouteScope"})}';
   const route = chunk(12, routeSource, true);
   if (ambiguous) chunk(15, routeSource, true);
   const init = chunk(13, '{initializeApp:".startup-loader /local/:conversationId",run(){n.e(' + (offset + 11) + ')}}', true);
-  chunk(31, '{zTux(t,e,n){return {sideChatTabType:1}}}');
+  chunk(31, split ? '{zTux:(function(t,e,n){return {sideChatTabType:1}})}' : '{zTux(t,e,n){return {sideChatTabType:1}}}');
   chunk(32, '{tjIF(t,e,n){return {LocalConversationSideChatTab:1}}}');
   chunk(33, `{async go(){let[{openLocalConversationSideChat:v},{LocalConversationSideChatTab:T}]=await Promise.all([Promise.all([a.e(${offset+31})]).then(()=>a("zTux")),a.e(${offset+32}).then(()=>a("tjIF"))])}}`);
   const style = 'assets/async/' + hash + 'ab.css';
@@ -64,6 +67,20 @@ test('unseen repacks resolve independent adapters by manifest and structure, onc
     assert.equal(resolveDesktopProfile(fp, f.archive), p);
     assert.equal(f.reads(), count);
   }
+});
+
+test('split messaging only enables the relay for a verified import and factory call', () => {
+  const f = fixture(1200, { split: true });
+  const p = resolveDesktopProfile('split', f.archive);
+  assert.equal(p.dot, f.main);
+  assert.deepEqual(p.tabChunks, [1231, 1232]);
+  assert.deepEqual(p.fallback, {});
+  const bad = fixture(1400, { split: true, wrongImport: true });
+  const unsupported = resolveDesktopProfile('split-unknown', bad.archive);
+  assert.equal(unsupported.dot, null);
+  assert.equal(unsupported.fallback.dot, 'unverified-topic-link');
+  assert.equal(unsupported.theme, bad.main);
+  assert.deepEqual(unsupported.tabChunks, [1431, 1432]);
 });
 
 test('ambiguous, missing or changed modules disable only the affected features', () => {

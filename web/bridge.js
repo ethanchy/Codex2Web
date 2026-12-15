@@ -757,7 +757,7 @@
   document.documentElement.dataset.theme = target.getSystemThemeVariant();
   sideChatSync = globalThis.__codex2webInstallSideChatSync?.({
     source: 'browser', emitInitial: false, recentConversation: cfg.recentConversation,
-    coreChunks: cfg.sideChatCoreChunks, tabChunks: cfg.sideChatTabChunks,
+    coreChunks: cfg.sideChatCoreChunks, tabChunks: cfg.sideChatTabChunks, bindings: cfg.sideChatBindings,
     onRecentTiming: startupTiming ? phase => { startupTiming[phase] ??= performance.now(); } : undefined,
     send: state => request({ operation: 'side-chat-state', state }),
     onParentChange: conversation => fetch('/api/recent-conversation', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-C2W-CSRF': cfg.csrf },

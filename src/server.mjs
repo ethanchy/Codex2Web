@@ -574,6 +574,7 @@ export async function startGateway(options = {}) {
             ...(profile.batchUntilComposer ? { startupBatchUntilComposer: true } : {}),
             ...(profile.sideChunks ? { sideChatCoreChunks: profile.sideChunks } : {}),
             ...(profile.tabChunks ? { sideChatTabChunks: profile.tabChunks } : {}),
+            ...(profile.sideBindings ? { sideChatBindings: profile.sideBindings } : {}),
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)

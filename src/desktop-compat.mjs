@@ -3,6 +3,7 @@ import { workspaceThemeChunk, useBrowserTheme } from './workspace-theme.mjs';
 import { fileTreeChunkFor, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
 import { startupPreloads, boundedPreloads } from './startup-preloads.mjs';
 import { supportsInitialRoute } from './recent-conversation.mjs';
+import { sidePanelBindings, topicFactoryExport, usesDotProvider } from './desktop-bindings.mjs';
 
 // Never execute an unknown bundle here. Resolve candidates from the entry
 // page and the loader's manifest, then check each feature independently.
@@ -24,7 +25,7 @@ export function resolveDesktopProfile(fingerprint, archive) {
     dot: dotSocketChunkFor(fingerprint, archive), theme: workspaceThemeChunk(fingerprint, archive),
     tree: fileTreeChunkFor(fingerprint, archive), initialRoute: pinned,
     batchUntilComposer: ['81c9403b9a9f9becaeed', '04d37431e2ee593292e3'].includes(fingerprint),
-    loader: null, sideChunks: null, tabChunks: null, fallback: {},
+    loader: null, sideChunks: null, tabChunks: null, sideBindings: null, fallback: {},
   };
   if (!pinned) {
     try { discover(profile, archive); }
@@ -77,20 +78,25 @@ function discover(profile, archive) {
     } else js.push({ file, length, id: Number(file.split('/').pop().split('.')[0]) });
   }
   function jsBytes(item) {
+    if (item.bytes) return item.bytes;
     const bytes = read(item.file, 16 * MiB);
     if (!bytes || !bytes.includes('__rspack_esm_ids=[' + item.id + ']') || !bytes.includes('__webpack_modules__')) return null;
     return bytes;
   }
   const found = { main: [], init: [], route: [], style: [] };
+  const largeConsumers = [];
   for (const item of js) {
     // Only startup-size candidates and the declared primary runtime. Do not
     // walk every lazy module on each navigation, or guess by size alone.
     if (item.file !== primary && item.length < 512 * 1024) continue;
     const b = jsBytes(item);
     if (!b) continue;
-    if (item.file === primary || (!primary && b.includes('XXJV:(function') && b.includes('QcW8:(function'))) found.main.push(item);
-    if (b.includes('initializeApp:') && b.includes('.startup-loader') && b.includes('/local/:conversationId')) found.init.push(item);
-    if (b.includes('tSEg:(function') && b.includes('"RouteScope"')) found.route.push(item);
+    // Keep only relevant bytes during this scan. The returned profile
+    // contains filenames and export names, never copies of the App code.
+    if (item.file === primary || (!primary && b.includes('XXJV:(function') && b.includes('QcW8:(function'))) found.main.push({ ...item, bytes: b });
+    if (b.includes('initializeApp:') && b.includes('.startup-loader') && b.includes('/local/:conversationId')) found.init.push({ ...item, bytes: b });
+    if (b.includes('tSEg:(function') && b.includes('"RouteScope"')) found.route.push({ ...item, bytes: b });
+    if (b.includes('"BCjz"') && b.includes('calpico-chatgpt-messaging') && b.includes('/celsius/ws/user')) largeConsumers.push(b);
   }
   for (const file of css) {
     const b = read(file, 4 * MiB);
@@ -102,11 +108,26 @@ function discover(profile, archive) {
   }
   if (main) {
     const b = jsBytes(main);
-    if (b?.includes('chatgpt_pubsub_topic_subscribed') && b.includes('"calpico-chatgpt-messaging"') &&
-        b.includes('/celsius/ws/user') && relayDotSocketAsset(b) !== b) profile.dot = main.file;
+    if (b?.includes('chatgpt_pubsub_topic_subscribed') && relayDotSocketAsset(b) !== b) {
+      if (b.includes('"calpico-chatgpt-messaging"') && b.includes('/celsius/ws/user')) profile.dot = main.file;
+      else {
+        // Only the provider is adapted, even when multiple entry points
+        // subscribe via independent lazy copies of the same messaging API.
+        const key = topicFactoryExport(b);
+        const linked = key && (largeConsumers.some(bytes => usesDotProvider(bytes, key)) || js.some(item => {
+          if (item.length >= 512 * 1024 || item.length < 256) return false;
+          const consumer = jsBytes(item);
+          return consumer && usesDotProvider(consumer, key);
+        }));
+        if (linked) profile.dot = main.file;
+        else profile.fallback.dot = 'unverified-topic-link';
+      }
+    }
     if (b && useBrowserTheme(b) !== b) profile.theme = main.file;
     if (route && b?.includes('XXJV:(function') && b.includes('QcW8:(function')) {
       profile.sideChunks = [main.id, route.id];
+      const routeBytes = jsBytes(route);
+      if (routeBytes) profile.sideBindings = sidePanelBindings(b, routeBytes);
       profile.tabChunks = findSideTabChunks(js, jsBytes);
     }
     profile.batchUntilComposer = Boolean(b?.includes('.startup-loader') && init);
@@ -134,10 +155,10 @@ function findSideTabChunks(js, read) {
     const item = byId.get(id);
     if (!item || item.length > 512 * 1024) return false;
     const b = read(item);
-    return b?.includes(marker) && b.includes(name);
+    return b && b.includes(name) && (b.includes(marker + '(') || b.includes(marker + ':(function('));
   };
-  const type = id => matches(id, 'zTux(', 'sideChatTabType:');
-  const component = id => matches(id, 'tjIF(', 'LocalConversationSideChatTab:');
+  const type = id => matches(id, 'zTux', 'sideChatTabType:');
+  const component = id => matches(id, 'tjIF', 'LocalConversationSideChatTab:');
   if (type(117392) && component(768444)) return [117392, 768444];
   // The lazy import site is authoritative when multiple chunks bundle the
   // same tab types. Never load a random copy from another UI surface.
@@ -158,6 +179,6 @@ function findSideTabChunks(js, read) {
 export function profileStatus(profile) {
   return { source: profile.source, preloads: profile.preloads.length, dotRelaySupported: !!profile.dot,
     browserTheme: !!profile.theme, fileTree: !!profile.tree, initialRoute: profile.initialRoute,
-    batchUntilComposer: profile.batchUntilComposer, sideChatModules: profile.sideChunks ? 'matched' : 'runtime',
+    batchUntilComposer: profile.batchUntilComposer, sideChatModules: profile.sideBindings ? 'linked' : 'runtime',
     fallback: profile.fallback };
 }

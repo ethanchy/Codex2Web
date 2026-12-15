@@ -181,6 +181,22 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     await wait(20);
     assert.equal(sent.at(-1).tabs.length, 0);
     assert.equal(updated.inspect().error, '');
+    updated.stop();
+    const keys = { route: 'token', controller: 'ctrl', open: 'shown', activate: 'select', hide: 'collapse' };
+    modules.tSEg = { token: routeToken };
+    modules.QcW8 = { shown: openSignal };
+    modules.ZU27 = { ctrl: panel };
+    modules.XXJV = { select: modules.XXJV.Xr, collapse: modules.XXJV.W3 };
+    const renamed = globalThis.__codex2webInstallSideChatSync({ bindings: keys, emitInitial: false,
+      send: value => sent.push(value) });
+    adapters.push(renamed);
+    await wait(160);
+    assert.equal(renamed.inspect().bound, true);
+    assert.equal(await renamed.apply(state), true);
+    assert.equal(active.tabId, 'sidechat:child');
+    assert.equal(await renamed.apply({ ...state, open: false }), true);
+    assert.deepEqual(commands.slice(-2), [['activate', 'sidechat:child'], ['hide']]);
+    assert.equal(renamed.inspect().error, '');
   } finally {
     for (const adapter of adapters) adapter.stop();
     globalThis.document = previous.document;
