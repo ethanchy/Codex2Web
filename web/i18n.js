@@ -8,6 +8,7 @@
     try { localStorage.setItem(key, language); } catch {}
   }
   const messages = {
+    '正在确认登录状态…': 'Checking your session…',
     '安装应用': 'Install app', '点击“打开工作区”在当前窗口继续。': 'Select “Open workspace” to continue in this window.',
     '资源适配': 'Resource compatibility', '预加载': 'Preloads', '已回退': 'Fallback',
     'Codex2Web · 启动中心': 'Codex2Web · Launch center', 'Codex2Web · 连接': 'Codex2Web · Connect',

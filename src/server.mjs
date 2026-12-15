@@ -400,6 +400,11 @@ export async function startGateway(options = {}) {
       }
       if (!session) return json(res, { error: '请先连接本设备' }, 401);
       if (req.method !== 'GET' && req.headers['x-c2w-csrf'] !== session.csrf) return json(res, { error: '访问授权已失效，请刷新页面。' }, 403);
+      // An installed PWA's initial navigation may omit a Strict cookie. The
+      // same-origin probe only confirms an existing session, never renews it.
+      if (url.pathname === '/api/pwa-session' && req.method === 'GET') {
+        res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end();
+      }
       if (url.pathname === '/api/compat/highlighter-wasm' && req.method === 'GET') {
         const data = highlighterWasm();
         if (!data.length) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
