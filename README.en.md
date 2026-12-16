@@ -50,7 +50,15 @@ start-codex2web-9339.cmd
 
 The launch center opens at `http://127.0.0.1:4237`. The `9339` in the filename is the local debugging port for the desktop app, not the web port. Keep the gateway launcher next to the `scripts/` directory.
 
-To start the Windows Store version of ChatGPT separately, double-click [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd) or create a desktop shortcut to it. This launcher finds the current user's installed `OpenAI.Codex` package each time. It starts only ChatGPT and does not require Windhawk. You can start the gateway before or after the app. If ChatGPT is already running without the port, save your work and fully quit before using this launcher. Run `outputs\start-chatgpt-9339.cmd --check` to check the status without starting the app.
+To start the Windows Store version of ChatGPT separately, double-click [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd). This launcher finds the current user's installed `OpenAI.Codex` package each time. It starts only ChatGPT and does not require Windhawk. You can start the gateway before or after the app. If ChatGPT is already running without the port, save your work and fully quit before using this launcher. Run `.\outputs\start-chatgpt-9339.cmd --check` to check the status without starting the app.
+
+**Optional ChatGPT shortcut:** On each PC running the desktop app, run this command from the repository root:
+
+```powershell
+.\outputs\start-chatgpt-9339.cmd --shortcut
+```
+
+Copy the generated `outputs\ChatGPT (9339).lnk` to your desktop. This command starts neither the app nor the gateway. The shortcut points to the local CMD and uses the icon from the installed ChatGPT executable, so generate it on each PC rather than sharing the link file. If the icon disappears after an app update, rerun the command and replace the desktop copy. A shortcut with a different target or existing arguments will not be overwritten.
 
 ### 3. Connect according to the displayed state
 

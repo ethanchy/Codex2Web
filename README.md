@@ -50,7 +50,15 @@ start-codex2web-9339.cmd
 
 浏览器会打开启动中心，默认地址为 `http://127.0.0.1:4237`。脚本名里的 `9339` 是连接桌面 App 的本机调试端口，不是网页端口。网关脚本要与 `scripts/` 目录放在一起。
 
-如需单独启动 Windows 商店版 ChatGPT，可双击 [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd)，也可以为它创建桌面快捷方式。此脚本只启动 App，不启动网关；与网关的启动顺序不限。它每次查找当前用户安装的 `OpenAI.Codex`，无需 Windhawk。若已从原图标启动且没有开启调试端口，保存工作并完全退出后再用此脚本启动。运行 `outputs\start-chatgpt-9339.cmd --check` 可只检查状态。
+如需单独启动 Windows 商店版 ChatGPT，可双击 [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd)。此脚本只启动 App，不启动网关；与网关的启动顺序不限。它每次查找当前用户安装的 `OpenAI.Codex`，无需 Windhawk。若已从原图标启动且没有开启调试端口，保存工作并完全退出后再用此脚本启动。运行 `.\outputs\start-chatgpt-9339.cmd --check` 可只检查状态。
+
+**创建 ChatGPT 图标（可选）**：在每台运行桌面 App 的电脑上，从仓库根目录执行：
+
+```powershell
+.\outputs\start-chatgpt-9339.cmd --shortcut
+```
+
+将生成的 `outputs\ChatGPT (9339).lnk` 复制到桌面。生成时不启动任何应用。快捷方式指向本机的 CMD，图标取自本机安装的 ChatGPT；不要把它直接复制到另一台电脑。更新 App 后若图标失效，重新运行命令并替换桌面副本。同名快捷方式若指向其他目标或带有参数，脚本会保留它并提示先改名。
 
 右上角可以切换简体中文／English、明暗模式和主题色。首次按浏览器语言选择，非简体中文环境默认英文；这些偏好由当前浏览器保存，各设备独立。
 
