@@ -17,7 +17,7 @@ Codex2Web is a lightweight local web gateway for the **Codex desktop app install
 Tasks keep running on the host PC. You reuse the app's sign-in, projects, and chats. The browser loads official interface resources instead of continuously streaming your entire desktop.
 
 - **No second runtime copy**: reuse the installed app without extracting another official runtime or modifying the installation.
-- **One launcher**: double-click the script, then connect the app, set an access password, and stop the gateway from the web page.
+- **Independent launchers**: start the gateway and ChatGPT separately, or open the app from the launch center.
 - **A browser on other devices**: connect on the same network, or use your own VPN remotely.
 
 > **The Windows Codex desktop app is required.** Codex2Web does not include Codex itself. This is an early release; complex desktop features still need individual verification.
@@ -45,10 +45,20 @@ The host PC, Codex app, and gateway must stay running. **Windows is the supporte
 Choose **Code → Download ZIP**, extract the repository to a normal folder, and double-click:
 
 ```text
-启动 Codex2Web.cmd
+start-codex2web-9339.cmd
 ```
 
-The launch center opens at `http://127.0.0.1:4237` by default. The launcher and management UI currently use Chinese labels.
+The launch center opens at `http://127.0.0.1:4237`. The `9339` in the filename is the local debugging port for the desktop app, not the web port. Keep the gateway launcher next to the `scripts/` directory.
+
+To start the Windows Store version of ChatGPT separately, double-click [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd). This launcher finds the current user's installed `OpenAI.Codex` package each time. It starts only ChatGPT and does not require Windhawk. You can start the gateway before or after the app. If ChatGPT is already running without the port, save your work and fully quit before using this launcher. Run `.\outputs\start-chatgpt-9339.cmd --check` to check the status without starting the app.
+
+**Optional ChatGPT shortcut:** On each PC running the desktop app, run this command from the repository root:
+
+```powershell
+.\outputs\start-chatgpt-9339.cmd --shortcut
+```
+
+Copy the generated `outputs\ChatGPT (9339).lnk` to your desktop. This command starts neither the app nor the gateway. The shortcut points to the local CMD and uses the icon from the installed ChatGPT executable, so generate it on each PC rather than sharing the link file. If the icon disappears after an app update, rerun the command and replace the desktop copy. A shortcut with a different target or existing arguments will not be overwritten.
 
 ### 3. Connect according to the displayed state
 
@@ -140,7 +150,7 @@ The projects below are [0xcaff/codex-web](https://github.com/0xcaff/codex-web) a
 | Backend | The locally running desktop app | An Electron-like environment with a CLI / app-server backend | A separately launched hidden official runtime |
 | Official resources | **Read from the installed app; no full runtime copy** | Download a selected version, unpack it, and apply patches | Extract local app resources into an adapted runtime cache |
 | Upstream updates | Rediscover local resources on reconnect; API changes may need maintenance | Port patches and rebuild | Scan and rebuild the cache; adaptation rules may need maintenance |
-| Entry point | **One CMD file and web management** | Command-line / Nix workflows | Graphical launcher and command line |
+| Entry point | **Two independent CMD files and web management** | Command-line / Nix workflows | Graphical launcher and command line |
 | Best fit | Windows users accessing their existing app with fewer extra copies | CLI users with centralized deployments | Users looking for more web enhancements |
 
 Sources: [codex-web architecture](https://github.com/0xcaff/codex-web/blob/main/ARCHITECTURE.md), [upgrade process](https://github.com/0xcaff/codex-web/blob/main/UPGRADING.md), and [OpenCodex runtime design](https://github.com/RyensX/OpenCodex/blob/main/docs/OFFICIAL_RUNTIME_OPTIMIZATION.md).

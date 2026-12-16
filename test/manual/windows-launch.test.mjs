@@ -9,6 +9,39 @@ import { PROJECT_ROOT } from '../../src/paths.mjs';
 
 const run = promisify(execFile);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('ChatGPT shortcut uses the local package and the copied launcher, not the build machine', { skip: process.platform !== 'win32', timeout: 45000 }, async t => {
+  const work = path.join(PROJECT_ROOT, 'work');
+  fs.mkdirSync(work, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(work, "shortcut 中文 & 'test'-"));
+  t.after(async () => {
+    if (!fs.realpathSync(dir).startsWith(fs.realpathSync(work) + path.sep)) throw new Error('Unsafe cleanup');
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  });
+  const name = 'start-chatgpt-9339.cmd', link = path.join(dir, 'ChatGPT (9339).lnk');
+  fs.copyFileSync(path.join(PROJECT_ROOT, 'outputs', name), path.join(dir, name));
+  const options = { cwd: dir, windowsHide: true, timeout: 12000 };
+  const powershell = code => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', code], options);
+  const setup = '$ErrorActionPreference="Stop"; $pkg=Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1; ';
+  if ((await powershell(setup + 'if($pkg){echo installed}')).stdout.trim() !== 'installed') return t.skip('No Store ChatGPT package');
+  const generate = () => run('cmd.exe', ['/d', '/c', name, '--shortcut'], options);
+  await generate();
+  assert.ok(fs.existsSync(link));
+  const inspect = setup + '$dir=[Environment]::CurrentDirectory; $ws=New-Object -ComObject WScript.Shell; ' +
+    '$s=$ws.CreateShortcut((Join-Path $dir "ChatGPT (9339).lnk")); ';
+  const check = inspect + '$exe=Join-Path $pkg.InstallLocation "app\\ChatGPT.exe"; ' +
+    'if($s.TargetPath -ne (Join-Path $dir "start-chatgpt-9339.cmd") -or $s.Arguments -or $s.WorkingDirectory -ne $dir -or ' +
+    '($s.IconLocation -split ",")[0] -ne $exe){throw "Unexpected shortcut"}';
+  await powershell(check);
+  await powershell(inspect + '$s.IconLocation="$env:SystemRoot\\System32\\shell32.dll,0"; $s.Save()');
+  await generate();
+  await powershell(check);
+  await powershell(inspect + '$s.TargetPath="$env:SystemRoot\\System32\\notepad.exe"; $s.Save()');
+  const unrelated = fs.readFileSync(link);
+  await assert.rejects(generate(), error => error.code === 1);
+  assert.deepEqual(fs.readFileSync(link), unrelated, 'an unrelated shortcut must not be overwritten');
+});
+
 async function availablePort() {
   const server = net.createServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

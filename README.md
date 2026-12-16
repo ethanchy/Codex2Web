@@ -17,7 +17,7 @@ Codex2Web 是一个轻量的本地网页网关。它把 **Windows 上已安装�
 任务仍在主电脑执行，登录、项目和聊天沿用原来的 App。浏览器直接加载官方 UI 界面资源，不需要持续传输整台电脑的画面。
 
 - **少一份运行时**：直接使用已安装的 App，不复制另一套官方运行时，不修改安装包。
-- **一个启动入口**：双击脚本，在网页里完成连接、设置密码和停止网关。
+- **独立启动**：网关和 ChatGPT 可以分开启动，也可以在网关启动中心打开 App。
 - **其他设备只需浏览器**：同一网络直接访问；异地通过你自己的 VPN 连接。
 
 > **需要 Windows 版 Codex 桌面 App。** Codex2Web 不包含 Codex 本身。当前是早期版本，复杂桌面能力仍需逐项验证。
@@ -45,10 +45,20 @@ Codex2Web 是一个轻量的本地网页网关。它把 **Windows 上已安装�
 在本仓库点击 **Code → Download ZIP**，解压到普通文件夹，然后双击：
 
 ```text
-启动 Codex2Web.cmd
+start-codex2web-9339.cmd
 ```
 
-浏览器会打开启动中心，默认地址为 `http://127.0.0.1:4237`。
+浏览器会打开启动中心，默认地址为 `http://127.0.0.1:4237`。脚本名里的 `9339` 是连接桌面 App 的本机调试端口，不是网页端口。网关脚本要与 `scripts/` 目录放在一起。
+
+如需单独启动 Windows 商店版 ChatGPT，可双击 [outputs/start-chatgpt-9339.cmd](outputs/start-chatgpt-9339.cmd)。此脚本只启动 App，不启动网关；与网关的启动顺序不限。它每次查找当前用户安装的 `OpenAI.Codex`，无需 Windhawk。若已从原图标启动且没有开启调试端口，保存工作并完全退出后再用此脚本启动。运行 `.\outputs\start-chatgpt-9339.cmd --check` 可只检查状态。
+
+**创建 ChatGPT 图标（可选）**：在每台运行桌面 App 的电脑上，从仓库根目录执行：
+
+```powershell
+.\outputs\start-chatgpt-9339.cmd --shortcut
+```
+
+将生成的 `outputs\ChatGPT (9339).lnk` 复制到桌面。生成时不启动任何应用。快捷方式指向本机的 CMD，图标取自本机安装的 ChatGPT；不要把它直接复制到另一台电脑。更新 App 后若图标失效，重新运行命令并替换桌面副本。同名快捷方式若指向其他目标或带有参数，脚本会保留它并提示先改名。
 
 右上角可以切换简体中文／English、明暗模式和主题色。首次按浏览器语言选择，非简体中文环境默认英文；这些偏好由当前浏览器保存，各设备独立。
 
@@ -154,7 +164,7 @@ Codex2Web 是一个轻量的本地网页网关。它把 **Windows 上已安装�
 | 后端 | 正在运行的本机 App | 模拟 Electron 环境，连接 CLI／app-server | 单独启动隐藏的官方运行时 |
 | 官方资源 | **只读本机 App，不复制完整运行时** | 下载指定版本，解包并打补丁 | 从本机 App 抽取资源，建立运行时缓存并适配 |
 | 跟随更新 | 重连时识别本机资源；内部接口变化仍需维护 | 迁移补丁后重新构建 | 扫描并重建缓存；适配规则也可能需要维护 |
-| 启动入口 | **一个 CMD，网页管理** | 命令行／Nix 等流程 | 图形启动器及命令行 |
+| 启动入口 | **两个独立 CMD，网页管理** | 命令行／Nix 等流程 | 图形启动器及命令行 |
 | 更贴近的需求 | Windows 用户访问现有 App，减少额外复制 | 熟悉 CLI 的集中部署用户 | 需要更多网页增强功能的用户 |
 
 依据：[codex-web 架构](https://github.com/0xcaff/codex-web/blob/main/ARCHITECTURE.md)、[升级流程](https://github.com/0xcaff/codex-web/blob/main/UPGRADING.md)、[OpenCodex 运行时说明](https://github.com/RyensX/OpenCodex/blob/main/docs/OFFICIAL_RUNTIME_OPTIMIZATION.md)。

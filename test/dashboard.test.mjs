@@ -41,7 +41,7 @@ test('launch center explains gateway loss, disables actions and recovers without
   assert.equal(elements.get('#gateway-state').textContent, '网关连接中断');
   assert.equal(elements.get('#app-state').textContent, 'App 状态待重新检测');
   assert.equal(elements.get('#gateway-recovery').hidden, false);
-  assert.match(elements.get('#recovery-text').textContent, /启动 Codex2Web.cmd/);
+  assert.match(elements.get('#recovery-text').textContent, /start-codex2web-9339\.cmd/);
   assert.match(elements.get('#recovery-text').textContent, /不用退出 Codex App/);
   assert.equal(elements.get('#app-action').hidden, true);
   assert.equal(elements.get('#network-toggle').disabled, true);

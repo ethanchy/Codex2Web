@@ -41,7 +41,7 @@ function unavailable(error) {
   $('#state-text').textContent = '请检查主电脑的网关和网络。';
   $('#gateway-recovery').hidden = false;
   $('#recovery-text').textContent = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
-    ? '双击“启动 Codex2Web.cmd”重开网关，不用退出 Codex App。'
+    ? '双击“start-codex2web-9339.cmd”重开网关，不用退出 Codex App。'
     : '检查与主电脑的网络连接，并在主电脑重开 Codex2Web。';
   $('#app-action').hidden = true;
   $('#open-workspace').hidden = true;
@@ -340,7 +340,7 @@ $('#stop-cancel').onclick = () => $('#stop-dialog').close();
 $('#stop-confirm').onclick = async () => {
   try {
     await post('/api/shutdown'); closed = true; clearInterval(poll); clearInterval(storagePoll); $('#stop-dialog').close();
-    $('#step-title').textContent = '网关已停止'; $('#state-text').textContent = 'Codex App 继续运行。双击“启动 Codex2Web.cmd”可重开网关。';
+    $('#step-title').textContent = '网关已停止'; $('#state-text').textContent = 'Codex App 继续运行。双击“start-codex2web-9339.cmd”可重开网关。';
     $('#app-action').hidden = true; $('#open-workspace').hidden = true; $('#state').textContent = '已停止'; $('#gateway-state').textContent = '网关已停止';
     for (const button of document.querySelectorAll('.dashboard-grid button')) button.disabled = true;
   } catch (error) { $('#stop-dialog').close(); unavailable(error); }
