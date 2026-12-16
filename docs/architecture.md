@@ -38,7 +38,9 @@
 | `web/theme.js` | 启动中心的明暗模式、14 组配色及浏览器偏好保存 |
 | `web/i18n.js` | 启动中心中英切换、首次语言检测与路径保护 |
 | `.github/workflows/release.yml` | 跨平台检查后打包源码、校验文件并发布 Release |
-| `scripts/start.ps1` | 唯一 CMD 的后台启动入口 |
+| `outputs/start-chatgpt-9339.cmd` | 单独启动商店版 ChatGPT，调试端口仅监听本机 |
+| `start-codex2web-9339.cmd` | 单独启动网关，网页端口 4237，桌面调试端口 9339 |
+| `scripts/start.ps1` | 网关 CMD 的后台启动入口 |
 | `scripts/independent-process.ps1` | 经 Windows WMI 创建独立隐藏进程 |
 | `scripts/run-gateway.ps1` | 工作目录、运行数据目录和启动日志 |
 
