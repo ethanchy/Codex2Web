@@ -490,27 +490,32 @@
   let documentReader;
   function observePreviewRequest(entry, data) {
     // App Host assigns increasing import ids per port, starting at 1.
-    // Only opt the local artifact PDF reader into ranges. All other binary
-    // consumers, including downloads, get a fully reconstructed result.
-    if (!cfg.pdfRanges || !Array.isArray(data)) return;
+    // Only opt the local artifact PDF reader into ranges. Track XLSX reads
+    // so the optional text view can reuse the exact same, authorized bytes.
+    if (!Array.isArray(data)) return;
     const [op, call] = data;
     if (op !== 'push' && op !== 'stream' && op !== 'pipe') return;
     const id = ++entry.importId;
     if (op !== 'push' || call?.[0] !== 'pipeline' || call[2]?.[0] !== 'readBinary') return;
     const params = call[3]?.[0];
     if (params?.hostId !== 'local' || params.maxBytes !== 40 * 1024 * 1024 ||
-        typeof params.path !== 'string' || !/\.pdf$/i.test(params.path)) return;
-    const pending = entry.pdfReads ??= new Set();
-    if (pending.size >= 32) pending.delete(pending.values().next().value);
-    pending.add(id);
+        typeof params.path !== 'string') return;
+    const pdf = cfg.pdfRanges && /\.pdf$/i.test(params.path);
+    if (!pdf && !(cfg.workbookModule && /\.xlsx$/i.test(params.path))) return;
+    const pending = entry.previewReads ??= new Map();
+    if (pending.size >= 32) pending.delete(pending.keys().next().value);
+    pending.set(id, pdf ? { pdf: true } : { workbook: params.path });
   }
-  async function receiveDocument(entry, message, useRanges) {
+  async function receiveDocument(entry, message, preview) {
     const data = decoder(message.data);
     try {
       documentReader ??= import(cfg.documentModule).then(module => module.createDocumentReader(cfg, metrics));
       const read = await documentReader;
-      data[2].contentsBase64 = await read(message.documentTransfer, useRanges);
-      if (ports.get(message.portId) === entry) entry.port.postMessage(data);
+      data[2].contentsBase64 = await read(message.documentTransfer, preview?.pdf);
+      if (ports.get(message.portId) === entry) {
+        entry.port.postMessage(data);
+        if (preview?.workbook) rememberWorkbook(preview.workbook, data[2]);
+      }
     } catch (error) {
       if (ports.get(message.portId) === entry) {
         entry.port.postMessage(['reject', data[1], ['error', 'Error', error.message || '文档读取失败']]);
@@ -603,10 +608,14 @@
       const entry = ports.get(message.portId);
       if (!entry) return;
       const rpc = message.data;
-      const useRanges = (rpc?.[0] === 'resolve' || rpc?.[0] === 'reject') && entry.pdfReads?.delete(rpc[1]);
+      const preview = rpc?.[0] === 'resolve' && entry.previewReads?.get(rpc[1]);
+      if (rpc?.[0] === 'resolve' || rpc?.[0] === 'reject') entry.previewReads?.delete(rpc[1]);
       // RPC resolutions carry their own ids. Never stall the chat stream on a file fetch.
-      if (message.documentTransfer) void receiveDocument(entry, message, useRanges);
-      else entry.port.postMessage(decoder(rpc), transferred);
+      if (message.documentTransfer) void receiveDocument(entry, message, preview);
+      else {
+        entry.port.postMessage(decoder(rpc), transferred);
+        if (preview?.workbook) rememberWorkbook(preview.workbook, rpc[2]);
+      }
       return;
     }
     if (message.type === 'port-close' || message.type === 'port-error') { ports.get(message.portId)?.port.close(); ports.delete(message.portId); return; }
@@ -810,8 +819,73 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
+  let workbookTabs;
+  function rememberWorkbook(path, result) {
+    if (typeof result?.contentsBase64 !== 'string' || !result.contentsBase64 || result.tooLarge) return;
+    workbookTabs ??= new WeakMap();
+    const normalized = path.replaceAll('\\', '/');
+    const name = normalized.split('/').pop();
+    const key = value => /^[a-z]:\//i.test(normalized) ? value.toLowerCase() : value;
+    const bind = () => {
+      for (const tab of document.querySelectorAll('[data-app-shell-tab-panel-controller="right"][data-tab-id]')) {
+        const id = tab.dataset.tabId;
+        let decoded = id;
+        try { decoded = decodeURIComponent(id); } catch {}
+        // Do not bind by basename: two open tabs can have identical names.
+        if (![id, decoded].some(value => key(value.replaceAll('\\', '/')).endsWith(':' + key(normalized)))) continue;
+        workbookTabs.set(tab, { id: tab.dataset.tabId, name, encoded: result.contentsBase64 });
+        scheduleMobileSidebarSync();
+        return true;
+      }
+      return false;
+    };
+    if (!bind()) setTimeout(bind, 800);
+  }
+  function syncWorkbookButton(panel) {
+    if (!workbookTabs || !panel) return;
+    for (const tab of panel.querySelectorAll('[data-app-shell-tab-panel-controller="right"]')) {
+      const file = workbookTabs.get(tab);
+      if (!file) continue;
+      let button = tab.querySelector('.codex2web-workbook-open');
+      if (tab.dataset.tabId !== file.id) {
+        button?.remove(); workbookTabs.delete(tab); continue;
+      }
+      if (!tab.getBoundingClientRect().width) continue;
+      const anchor = tab.querySelector('button[data-viewer-action-menu-trigger],button[data-viewer-header-overflow-trigger]');
+      if (button) {
+        if (anchor && button.classList.contains('is-standalone')) {
+          button.classList.remove('is-standalone');
+          anchor.before(button);
+        }
+        continue;
+      }
+      button = document.createElement('button');
+      button.type = 'button'; button.className = 'codex2web-workbook-open';
+      button.textContent = '只读表格'; button.title = '不加载填色和公式的轻量预览';
+      button.onclick = async event => {
+        event.preventDefault(); event.stopPropagation();
+        button.disabled = true;
+        try {
+          const { showWorkbook } = await import(cfg.workbookModule);
+          const current = workbookTabs.get(tab);
+          if (current && tab.isConnected && current.id === tab.dataset.tabId) await showWorkbook(current.name, current.encoded);
+        } catch (error) { showNotice(error.message, true); }
+        finally { button.disabled = false; }
+      };
+      if (anchor) anchor.before(button);
+      else {
+        // The native error view may not mount a viewer toolbar at all.
+        button.classList.add('is-standalone');
+        tab.append(button);
+      }
+    }
+  }
   let mobileSidebarTimer, mobileSidebarSettleTimer, mobileLeftCloseButton;
   let pendingDocumentPreview = null;
+  const previewPanels = new Map([
+    ['pdf', 'artifact-pdf-preview-panel'], ['docx', 'docx-preview-panel'],
+    ['pptx', 'popcorn-electron-presentation-panel'], ['xlsx', 'popcorn-electron-workbook-panel'],
+  ]);
   // A 390px phone can otherwise have just 156px left for a full page.
   // Follow only a direct file selection, not a restored tab or a folder click.
   document.addEventListener('click', event => {
@@ -821,9 +895,9 @@
     const row = event.composedPath().find(node => node.matches?.('[role="treeitem"][data-item-type="file"]'));
     const ext = row?.dataset.itemPath?.split('.').pop().toLowerCase();
     const panel = event.target.closest('aside[data-app-shell-focus-area="right-panel"]');
-    if (!panel || (ext !== 'docx' && ext !== 'pdf')) return;
+    if (!panel || !previewPanels.has(ext)) return;
     pendingDocumentPreview = { panel, expires: performance.now() + 10000,
-      selector: ext === 'pdf' ? '[data-testid="artifact-pdf-preview-panel"]' : '[data-testid="docx-preview-panel"]' };
+      selector: `[data-testid="${previewPanels.get(ext)}"]` };
     scheduleMobileSidebarSync();
   }, true);
   function fitMobileDocument(panel) {
@@ -1004,6 +1078,7 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);
+    syncWorkbookButton(threadRightPanel);
     fitMobileDocument(threadRightPanel);
   }
   function scheduleMobileSidebarSync() {

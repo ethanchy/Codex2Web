@@ -125,12 +125,13 @@ Codex2Web handles the workspace add button and offers **Choose files** and **Cho
 
 Selected content is uploaded to `.codex2web/attachments/` on the host and then passed to the official editor as a local temporary path. Folder selection uploads the file collection returned by the browser; availability and folder-picking behavior depend on browser directory-picker support. Uploaded attachments are not removed by **Clear cache**.
 
-### PDF and Word previews
+### PDF, Word, PowerPoint and Excel previews
 
-Select a PDF or DOCX in Files to use the installed app's viewer. On narrow phones the file tree collapses after selection; use Show files to reopen it.
+Select a PDF, DOCX, PPTX or XLSX in Files to use the installed app's viewer.
 
-- Documents under 1 MiB keep their existing transport. Larger PDF and DOCX replies use authenticated binary HTTP transfers on the same gateway instead of placing the entire document on the chat stream.
-- Supported local PDF viewers request byte ranges as needed. Scrolling, searching or large images may still require the entire PDF. DOCX and unsupported viewer versions use full transfers. The host still reads the document locally, subject to the existing file permissions and preview size limit.
+- Documents under 1 MiB keep their existing transport. Larger recognized replies use authenticated binary HTTP transfers on the same gateway instead of placing the entire document on the chat stream.
+- Supported local PDF viewers request byte ranges as needed. Scrolling, searching or large images may still require the entire PDF. DOCX, PPTX and XLSX use full transfers. The host still reads the document locally, subject to the existing file permissions and preview size limit.
+- If local XLSX cells are unreadable, select **只读表格** to page through the raw values by sheet. This view never edits the file or evaluates formulas. It omits styles, merges and charts. Dates may appear as serial numbers and formulas show only cached results.
 - Snapshots are memory-only. If a document expires after inactivity, eviction or a gateway restart, close and reopen its file tab. No extra public port or document converter is required.
 
 ### Wide-screen conversation width

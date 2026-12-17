@@ -419,7 +419,7 @@ export async function startGateway(options = {}) {
         const value = await assets.get(`${app.fingerprint}:pwa-icon:${size}`, () => pwaIcon(reader, size));
         return sendResource(req, res, value, mime['.png'], 'public, max-age=86400');
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js', '/document-transfer.js'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js', '/document-transfer.js', '/workbook.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -676,7 +676,7 @@ export async function startGateway(options = {}) {
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
           const pdfPanel = relative === 'index.html' && profile.pdfPanel;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
-            documentModule: '/document-transfer.js?v=' + version, pdfRanges: Boolean(pdfPanel),
+            documentModule: '/document-transfer.js?v=' + version, workbookModule: '/workbook.js?v=' + version, pdfRanges: Boolean(pdfPanel),
             ...(profile.batchUntilComposer ? { startupBatchUntilComposer: true } : {}),
             ...(profile.sideChunks ? { sideChatCoreChunks: profile.sideChunks } : {}),
             ...(profile.tabChunks ? { sideChatTabChunks: profile.tabChunks } : {}),

@@ -10,6 +10,7 @@ import { Auth } from '../../src/auth.mjs';
 import { DesktopBridge } from '../../src/desktop-bridge.mjs';
 import { CdpClient } from '../../src/cdp.mjs';
 import { writeAsar } from '../helpers/asar-fixture.mjs';
+import { workbookFixture } from '../helpers/workbook-fixture.mjs';
 import { startGateway } from '../../src/server.mjs';
 import { PROJECT_ROOT } from '../../src/paths.mjs';
 import { AsarReader } from '../../src/asar.mjs';
@@ -332,6 +333,39 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('typeof window.probePort === "function"'));
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
+  await t.test('read-only workbook uses only cell text, supports paging and leaves native preview alone', async () => {
+    await client.evaluate(`(() => {
+      const panel = document.createElement('aside');
+      panel.id = 'workbook-fixture'; panel.dataset.appShellFocusArea = 'right-panel';
+      panel.style.cssText = 'position:fixed;top:0;right:0;width:350px;height:400px';
+      panel.innerHTML = '<div data-app-shell-tab-panel-controller="right" data-tab-id="file:D:/test.xlsx"><button data-viewer-action-menu-trigger>Menu</button></div>';
+      document.body.append(panel);
+      // This fixture's App Host echoes the two messages in order.
+      const { port1, port2 } = new MessageChannel();
+      window.postMessage({ type: 'connect-app-host', port: port1 }, location.origin, [port1]);
+      port2.postMessage(['push', ['pipeline', -1, ['readBinary'], [{ hostId: 'local', maxBytes: 41943040, path: 'D:/test.xlsx' }]]]);
+      port2.postMessage(['resolve', 1, { contentsBase64: '${workbookFixture().toString('base64')}' }]);
+      window.fixtureWorkbookPort = port2;
+    })()`);
+    await until(() => client.evaluate('!!document.querySelector("#workbook-fixture .codex2web-workbook-open")'));
+    await client.evaluate('document.querySelector("#workbook-fixture .codex2web-workbook-open").click()');
+    await until(() => client.evaluate('!!document.querySelector(".codex2web-workbook td")'));
+    const view = await client.evaluate(`(async () => {
+      const d = document.querySelector('.codex2web-workbook'), select = d.querySelector('select');
+      const facts = () => Array.from(d.querySelectorAll('td'), cell => cell.textContent).filter(Boolean);
+      const first = facts(), sheets = Array.from(select.options, s => s.text);
+      const injected = !!d.querySelector('img');
+      select.selectedIndex = 1; await select.onchange();
+      const size = d.querySelectorAll('tbody tr').length;
+      d.querySelector('input').value = '2'; d.querySelector('input').onchange();
+      const end = facts().at(-1);
+      d.close();
+      document.getElementById('workbook-fixture').remove();
+      window.fixtureWorkbookPort.close();
+      return { first, sheets, injected, size, end };
+    })()`);
+    assert.deepEqual(view, { first: ['Text only', '3', '<img src=x>'], sheets: ['First', 'Second'], injected: false, size: 80, end: '89' });
+  });
   await t.test('authenticated PDF worker starts as a module in a real browser', async () => {
     assert.equal(await client.evaluate(`new Promise((resolve, reject) => {
       const worker = new Worker('/assets/pdf.worker.min.abcdef0123.mjs', { type: 'module' });
@@ -474,6 +508,8 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       for (const [name, panel, pressed] of [
         ['notes.txt', 'text-preview', 'true'], ['test.docx', 'docx-preview-panel', 'false'],
         ['test.PDF', 'artifact-pdf-preview-panel', 'false'],
+        ['test.xlsx', 'popcorn-electron-workbook-panel', 'false'],
+        ['test.pptx', 'popcorn-electron-presentation-panel', 'false'],
       ]) {
         await client.evaluate(`(() => {
           const row = document.querySelector('#fixture-document file-tree-container').shadowRoot.firstElementChild;
