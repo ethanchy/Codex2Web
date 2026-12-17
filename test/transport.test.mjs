@@ -565,6 +565,23 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.equal((await getFile({ 'X-C2W-Client': sibling.clientId })).status, 404);
   assert.equal((await getFile({ 'X-C2W-Document': 'missing' })).status, 404);
   assert.equal((await getFile({}, '?path=not-a-route')).status, 403);
+  for (const [format, suffix, mib] of [['xlsx', 'spreadsheetml.sheet', 6], ['pptx', 'presentationml.presentation', 27]]) {
+    const office = Buffer.alloc(mib * 1024 * 1024, 65);
+    office.write('PK\x03\x04');
+    const mimeType = 'application/vnd.openxmlformats-officedocument.' + suffix;
+    bridge.emit('event', { type: 'port', clientId: cfg.clientId, portId: 'preview-fixture', ports: [],
+      data: ['resolve', 110 + mib, { mimeType, contentsBase64: office.toString('base64') }] });
+    const msg = await until(() => peer.messages.find(m => m.documentTransfer?.format === format));
+    assert.ok(JSON.stringify(msg).length < 512);
+    assert.equal(msg.data[2].contentsBase64, null);
+    const download = await request('/api/document-transfer', { headers: { Cookie: cookie, Origin: proxyOrigin,
+      'X-C2W-Client': cfg.clientId, 'X-C2W-CSRF': cfg.csrf, 'X-C2W-Document': msg.documentTransfer.ticket } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers['cache-control'], /no-store/);
+    assert.ok(Buffer.from(download.body).equals(office));
+  }
+  peer.send({ type: 'probe' });
+  await until(() => peer.messages.filter(m => m.type === 'probe-ok').length === 2);
   assert.equal((await request('/api/client-close', { method: 'POST', headers: { Cookie: cookie, Origin: proxyOrigin,
     'X-C2W-CSRF': cfg.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: cfg.clientId }) })).status, 200);
   assert.equal((await getFile()).status, 403);
