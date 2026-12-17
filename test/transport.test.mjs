@@ -352,6 +352,8 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};' +
     'export const themes=' + themeFixture + ';';
   writeAsar(asarPath, { 'webview/index.html': `<html><head><meta name="codex-primary-runtime-preload" content="/${dotSocketChunk}"></head><body>fixture</body></html>`,
+    'webview/assets/pdf.worker.min.abcdef0123.mjs': 'export const ready = true;',
+    'webview/assets/document.bin': 'binary fixture',
     ['webview/' + dotSocketChunk]: provider, ['webview/' + previousDotSocketChunk]: provider,
     ['webview/' + fileTreeChunk]: 'fixture tree' });
   const settingsFile = path.join(dir, 'settings.json');
@@ -445,6 +447,20 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.match(page.body, /<script defer src="\/pwa\.js\?v=/);
   const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(page.body)[1]);
   assert.equal(cfg.dotRelay, true);
+  for (const prefix of ['', '/codex/_v/04d37431e2ee593292e3/_cache/1']) {
+    const path = prefix + '/assets/pdf.worker.min.abcdef0123.mjs';
+    assert.equal((await request(path)).status, 401);
+    const response = await request(path, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /^text\/javascript\b/);
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+    assert.match(response.headers['cache-control'], /private.*immutable/);
+    assert.equal(response.body, 'export const ready = true;');
+    const zipped = await request(path, { headers: { Cookie: cookie, 'Accept-Encoding': 'br' } });
+    assert.equal(zipped.headers['content-encoding'], 'br');
+    const other = await request(prefix + '/assets/document.bin', { headers: { Cookie: cookie } });
+    assert.equal(other.headers['content-type'], 'application/octet-stream');
+  }
   assert.match(page.body, /<script src="\/dot-socket\.js\?v=/);
   assert.equal(page.body.match(/type="importmap"/g).length, 1);
   const imports = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(page.body)[1]).imports;
