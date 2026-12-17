@@ -95,3 +95,27 @@ test('PDF hook refuses unknown, ambiguous or incorrectly linked components', () 
     assert.equal(adaptPdfPanel(bytes), bytes);
   }
 });
+
+test('a first block and a stripped Range are both verified without falling back to a whole download', async t => {
+  const metrics = {}, calls = [];
+  const reader = createDocumentReader({ clientId: 'c', csrf: 'token' }, metrics);
+  t.after(() => { delete globalThis.__C2W_PDF_SOURCE__; });
+  const key = await reader({ ticket: 'opaque', size: 12, format: 'pdf' }, true);
+  const chunks = [];
+  t.mock.method(globalThis, 'fetch', async (_, { headers }) => {
+    calls.push(headers.Range || headers['X-C2W-Block']);
+    if (headers.Range) return new Response(null, { status: 204 });
+    const span = headers['X-C2W-Block'].slice(6);
+    return new Response('test', { headers: { 'X-C2W-Block': 'bytes ' + span + '/12' } });
+  });
+  const { range } = globalThis.__C2W_PDF_SOURCE__(key, { PDFDataRangeTransport: class {} }, () => assert.fail());
+  range.onDataRange = (start, value) => chunks.push([start, value.length]);
+  range.requestDataRange(0, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  range.requestDataRange(8, 12);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['bytes=0-3', 'bytes=8-11', 'bytes=8-11']);
+  assert.deepEqual(chunks, [[0, 4], [8, 4]]);
+  assert.equal(metrics.documents.bytes, 8);
+  assert.equal(metrics.documents.full, 0);
+});
