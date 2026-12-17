@@ -487,8 +487,38 @@
     if (xhr.status !== 200) throw new Error(result.error || `接口 ${method} 尚未就绪`);
     return decoder(result.result);
   }
+  let documentReader;
+  function observePreviewRequest(entry, data) {
+    // App Host assigns increasing import ids per port, starting at 1.
+    // Only opt the local artifact PDF reader into ranges. All other binary
+    // consumers, including downloads, get a fully reconstructed result.
+    if (!cfg.pdfRanges || !Array.isArray(data)) return;
+    const [op, call] = data;
+    if (op !== 'push' && op !== 'stream' && op !== 'pipe') return;
+    const id = ++entry.importId;
+    if (op !== 'push' || call?.[0] !== 'pipeline' || call[2]?.[0] !== 'readBinary') return;
+    const params = call[3]?.[0];
+    if (params?.hostId !== 'local' || params.maxBytes !== 40 * 1024 * 1024 ||
+        typeof params.path !== 'string' || !/\.pdf$/i.test(params.path)) return;
+    const pending = entry.pdfReads ??= new Set();
+    if (pending.size >= 32) pending.delete(pending.values().next().value);
+    pending.add(id);
+  }
+  async function receiveDocument(entry, message, useRanges) {
+    const data = decoder(message.data);
+    try {
+      documentReader ??= import(cfg.documentModule).then(module => module.createDocumentReader(cfg, metrics));
+      const read = await documentReader;
+      data[2].contentsBase64 = await read(message.documentTransfer, useRanges);
+      if (ports.get(message.portId) === entry) entry.port.postMessage(data);
+    } catch (error) {
+      if (ports.get(message.portId) === entry) {
+        entry.port.postMessage(['reject', data[1], ['error', 'Error', error.message || '文档读取失败']]);
+      }
+    }
+  }
   function relay(port, id, nativeReady = Promise.resolve(), priority = false) {
-    const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
+    const entry = { port, importId: 0, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
     const failed = error => {
       if (!ports.has(id)) return;
@@ -517,6 +547,7 @@
       finally { entry.flushing = false; }
     }
     port.addEventListener('message', event => {
+      observePreviewRequest(entry, event.data);
       const data = encoder(event.data);
       // Wait for the transport, not each remote acknowledgement. The connect
       // request is enqueued before these sends; the gateway orders native ports.
@@ -568,7 +599,16 @@
       return;
     }
     const transferred = (message.ports || []).map(id => { const { port1, port2 } = new MessageChannel(); relay(port2, id); return port1; });
-    if (message.type === 'port') { ports.get(message.portId)?.port.postMessage(decoder(message.data), transferred); return; }
+    if (message.type === 'port') {
+      const entry = ports.get(message.portId);
+      if (!entry) return;
+      const rpc = message.data;
+      const useRanges = (rpc?.[0] === 'resolve' || rpc?.[0] === 'reject') && entry.pdfReads?.delete(rpc[1]);
+      // RPC resolutions carry their own ids. Never stall the chat stream on a file fetch.
+      if (message.documentTransfer) void receiveDocument(entry, message, useRanges);
+      else entry.port.postMessage(decoder(rpc), transferred);
+      return;
+    }
     if (message.type === 'port-close' || message.type === 'port-error') { ports.get(message.portId)?.port.close(); ports.delete(message.portId); return; }
     if (message.type !== 'event') return;
     const args = decoder(message.args);

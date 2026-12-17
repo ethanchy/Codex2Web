@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DocumentTransfers, byteRange } from '../src/document-transfer.mjs';
+import { adaptPdfPanel } from '../src/pdf-range.mjs';
+import { createDocumentReader } from '../web/document-transfer.js';
+
+test('document ranges reject multiple ranges, overflow and empty intervals', () => {
+  for (const bad of ['bytes=0-5,9-10', 'bytes=9-7', 'bytes=-', 'bytes=-0', 'bytes=100-', 'bytes=1-9007199254740993', 'items=2-']) {
+    assert.equal(byteRange(bad, 100), null);
+  }
+  assert.deepEqual(byteRange('bytes=-4', 100), { start: 96, end: 99 });
+  assert.deepEqual(byteRange('bytes=20-', 100), { start: 20, end: 99 });
+  assert.deepEqual(byteRange('bytes=99-150', 100), { start: 99, end: 99 });
+});
+
+test('snapshot budgets are bounded; small files, other clients and unrelated events stay unchanged', t => {
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const store = new DocumentTransfers({ threshold: 5, perClient: 20, total: 30, idleMs: 100 });
+  const a = { id: 'a' }, b = { id: 'b' };
+  const file = (client, size, mimeType = 'application/pdf') => ({ type: 'port', clientId: client.id,
+    data: ['resolve', 22, { contentsBase64: Buffer.alloc(size, 66).toString('base64'), mimeType }] });
+  for (const original of [file(a, 4), file(b, 10), file(a, 10, 'image/png'), { ...file(a, 10), type: 'event' }]) {
+    assert.equal(store.detach(a, original), original);
+  }
+  assert.equal(store.bytes, 0);
+  const key = store.detach(a, file(a, 10)).documentTransfer.ticket;
+  store.detach(a, file(a, 15));
+  assert.equal(store.entries.has(key), false);
+  assert.equal(store.bytes, 15);
+  store.detach(b, file(b, 20));
+  assert.equal(store.bytes, 20);
+  assert.equal(store.detach(a, file(a, 21)).data[0], 'reject');
+  now += 101;
+  store.sweep();
+  assert.equal(store.bytes, 0);
+});
+
+test('browser rebuilds exact DOCX bytes; PDF.js receives only explicitly requested ranges', async t => {
+  const cfg = { clientId: 'test-only', csrf: 'test-csrf' }, metrics = {};
+  const reader = createDocumentReader(cfg, metrics);
+  t.after(() => { delete globalThis.__C2W_PDF_SOURCE__; });
+  const file = Buffer.from([0, 255, 1, 17, 10, 56, 100]);
+  const ref = { format: 'pdf', size: file.length, ticket: 'example' };
+  let fail = false;
+  t.mock.method(globalThis, 'fetch', async (url, { headers, cache, redirect }) => {
+    assert.equal(url, '/api/document-transfer');
+    assert.equal(cache, 'no-store');
+    assert.equal(redirect, 'error');
+    assert.equal(headers['X-C2W-CSRF'], cfg.csrf);
+    assert.equal(headers['X-C2W-Document'], ref.ticket);
+    if (!headers.Range) return new Response(file);
+    assert.equal(headers.Range, 'bytes=1-3');
+    return new Response(file.subarray(1, 4), { status: 206, headers: { 'Content-Range': fail ? 'bytes 2-4/7' : 'bytes 1-3/7' } });
+  });
+  if (!Uint8Array.prototype.toBase64 && !globalThis.FileReader) {
+    globalThis.FileReader = class {
+      async readAsDataURL(blob) {
+        this.result = 'data:;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64');
+        this.onload();
+      }
+    };
+    t.after(() => { delete globalThis.FileReader; });
+  }
+  assert.equal(await reader({ ...ref, format: 'docx' }, true), file.toString('base64'));
+  assert.equal(await reader(ref, false), file.toString('base64'));
+  const key = await reader(ref, true);
+  assert.equal(await globalThis.__C2W_PDF_SOURCE__('normal-base64'), null);
+  const pdfjs = { PDFDataRangeTransport: class {} };
+  let errors = 0;
+  const options = await globalThis.__C2W_PDF_SOURCE__(key, pdfjs, () => errors++);
+  assert.equal(options.disableAutoFetch && options.disableStream, true);
+  assert.equal(metrics.documents.ranges, 0);
+  options.range.onDataRange = (offset, data) => {
+    assert.equal(offset, 1);
+    assert.deepEqual(Buffer.from(data), file.subarray(1, 4));
+  };
+  options.range.requestDataRange(1, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(metrics.documents.bytes, file.length * 2 + 3);
+  assert.equal(errors, 0);
+  fail = true;
+  options.range.requestDataRange(1, 4);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(errors, 1);
+});
+
+test('PDF hook refuses unknown, ambiguous or incorrectly linked components', () => {
+  const panel = '/*PdfPreviewPanel: artifact-pdf-preview-panel*/ async function load(o){let a=function(e){try{return decode(e)}catch{return null}}(o);if(null==a)return void h("error");let c=ea.pdfWorkerSrc;(r=new Worker(c,{type:"module"})).addEventListener("error",u),l=t.PDFWorker.create({port:r}),(n=t.getDocument({data:a,worker:l})).onPassword=prompt}';
+  const patched = adaptPdfPanel(Buffer.from(panel)).toString();
+  assert.match(patched, /__C2W_PDF_SOURCE__/);
+  assert.doesNotThrow(() => new Function(patched));
+  for (const source of [panel + panel, panel.replace('data:a', 'data:b'), panel.replace('pdfWorkerSrc', 'workerSource'), patched]) {
+    const bytes = Buffer.from(source);
+    assert.equal(adaptPdfPanel(bytes), bytes);
+  }
+});

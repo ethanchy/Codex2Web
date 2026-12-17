@@ -1,6 +1,7 @@
 import { dotSocketChunkFor, relayDotSocketAsset } from './dot-socket.mjs';
 import { workspaceThemeChunk, useBrowserTheme } from './workspace-theme.mjs';
 import { fileTreeChunkFor, renderTreeWhileGitLoads } from './workspace-file-tree.mjs';
+import { adaptPdfPanel } from './pdf-range.mjs';
 import { startupPreloads, boundedPreloads } from './startup-preloads.mjs';
 import { supportsInitialRoute } from './recent-conversation.mjs';
 import { sidePanelBindings, topicFactoryExport, usesDotProvider } from './desktop-bindings.mjs';
@@ -139,14 +140,17 @@ function discover(profile, archive) {
   // Search only modules referenced by the verified application initializer.
   const initSource = init && jsBytes(init)?.toString('utf8');
   const dependencies = new Set(Array.from((initSource || '').matchAll(/\.e\((\d+)\)/g), m => Number(m[1])));
-  const trees = [];
+  const trees = [], pdfPanels = [];
   for (const item of js) {
     if (!dependencies.has(item.id) || item.length > 1024 * 1024) continue;
     const b = jsBytes(item);
     if (b?.includes('lvap(') && renderTreeWhileGitLoads(b, item.file) !== b) trees.push(item.file);
+    if (b && adaptPdfPanel(b) !== b) pdfPanels.push(item.file);
   }
   if (one(trees)) profile.tree = trees[0];
   else if (trees.length > 1) profile.fallback.tree = 'ambiguous';
+  profile.pdfPanel = one(pdfPanels);
+  if (pdfPanels.length > 1) profile.fallback.pdfPanel = 'ambiguous';
 }
 
 function findSideTabChunks(js, read) {
@@ -178,7 +182,7 @@ function findSideTabChunks(js, read) {
 
 export function profileStatus(profile) {
   return { source: profile.source, preloads: profile.preloads.length, dotRelaySupported: !!profile.dot,
-    browserTheme: !!profile.theme, fileTree: !!profile.tree, initialRoute: profile.initialRoute,
+    browserTheme: !!profile.theme, fileTree: !!profile.tree, pdfRanges: !!profile.pdfPanel, initialRoute: profile.initialRoute,
     batchUntilComposer: profile.batchUntilComposer, sideChatModules: profile.sideBindings ? 'linked' : 'runtime',
     fallback: profile.fallback };
 }
