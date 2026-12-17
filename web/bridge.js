@@ -784,7 +784,9 @@
   function isSidebarConversationNavigation(target, panel) {
     const action = target instanceof Element ? target.closest('button,a,[role="button"],[role="link"]') : null;
     if (!action || !panel?.contains(action)) return false;
-    if (action.getAttribute('data-interactive-row-button') === 'true') return true;
+    // Touch layouts put the thread markers on the role=button row itself.
+    // Match only the nearest action, never a pin/archive button's ancestor.
+    if (action.matches('[data-interactive-row-button="true"],[data-app-action-sidebar-thread-row][data-app-action-sidebar-thread-id]')) return true;
     const label = sidebarLabel(action);
     return /^(?:新聊天|new chat)$/i.test(label) || /(?:开始新聊天|start new chat)$/i.test(label);
   }

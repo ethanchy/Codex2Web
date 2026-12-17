@@ -431,6 +431,39 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).position==="fixed"&&document.querySelector("#fixture-sidebar-shell").getBoundingClientRect().width>=389&&getComputedStyle(document.querySelector("#fixture-sidebar-separator")).display==="none"&&Boolean(document.querySelector(".codex2web-mobile-panel-close"))'));
   await client.evaluate('document.querySelector("#fixture-project-row").click()');
   assert.equal(await client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")'), true, 'project expansion must keep the left panel open');
+  await t.test('touching a mobile thread title closes the sidebar, but its action buttons do not', async () => {
+    await client.evaluate(`(() => {
+      const row = document.createElement('div');
+      row.setAttribute('role', 'button');
+      row.setAttribute('data-app-action-sidebar-thread-row', '');
+      row.setAttribute('data-app-action-sidebar-thread-id', 'local:fixture');
+      row.style.cssText = 'position:fixed;top:230px;left:20px;display:flex;height:48px;width:320px;z-index:10';
+      row.innerHTML = '<div data-thread-title-trigger style="flex:1"><span data-thread-title><span id="mobile-title">Conversation</span></span></div>' +
+        '<button id="mobile-pin"><span>Pin</span></button><div role="button" id="mobile-more" aria-haspopup="menu">More</div>';
+      window.mobileRowClicks = [];
+      row.onclick = e => window.mobileRowClicks.push(e.target.closest('[id]').id);
+      document.querySelector('#fixture-secondary-sidebar').append(row);
+    })()`);
+    for (const [index, id] of ['mobile-pin', 'mobile-more', 'mobile-title'].entries()) {
+      const point = await client.evaluate(`(() => {
+        const el = document.getElementById("${id}"), rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return el.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+      })()`);
+      assert.ok(point, id + ' must be reachable by touch');
+      await client.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await client.command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await until(() => client.evaluate(`window.mobileRowClicks.length > ${index}`), 2000);
+      if (id !== 'mobile-title') {
+        await wait(150);
+        assert.equal(await client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")'), true, id);
+      }
+    }
+    assert.deepEqual(await client.evaluate('window.mobileRowClicks'), ['mobile-pin', 'mobile-more', 'mobile-title']);
+    await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")'), 2000);
+    await client.evaluate('document.getElementById("mobile-title").closest("[data-app-action-sidebar-thread-row]").remove();document.getElementById("fixture-sidebar-toggle").click()');
+    await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")'));
+  });
   await client.evaluate('document.querySelector("#fixture-conversation").click()');
   await until(() => client.evaluate('window.fixtureConversationNavigations===1&&document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")'));
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
