@@ -87,7 +87,11 @@ export class DocumentTransfers {
       res.writeHead(404); return res.end();
     }
     if (item.active.size >= 8) { res.writeHead(429); return res.end(); }
-    const size = item.bytes.length, range = req.headers.range;
+    const size = item.bytes.length, block = req.headers['x-c2w-block'];
+    if (block !== undefined && req.headers.range !== undefined) {
+      res.writeHead(400); return res.end();
+    }
+    const range = block ?? req.headers.range;
     const span = range === undefined ? { start: 0, end: size - 1 } : byteRange(range, size);
     res.setHeader('Accept-Ranges', 'bytes');
     if (!span) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); }
@@ -97,9 +101,9 @@ export class DocumentTransfers {
     item.active.add(res);
     res.once('close', () => item.active.delete(res));
     const { start, end } = span;
-    res.writeHead(range === undefined ? 200 : 206, {
+    res.writeHead(req.headers.range === undefined ? 200 : 206, {
       'Content-Type': 'application/octet-stream', 'Content-Length': end - start + 1,
-      ...(range === undefined ? {} : { 'Content-Range': `bytes ${start}-${end}/${size}` }),
+      ...(range === undefined ? {} : { [block === undefined ? 'Content-Range' : 'X-C2W-Block']: `bytes ${start}-${end}/${size}` }),
     });
     res.end(item.bytes.subarray(start, end + 1));
   }

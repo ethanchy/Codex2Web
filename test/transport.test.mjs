@@ -550,6 +550,13 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   assert.equal(fragment.status, 206);
   assert.equal(fragment.body, '%PDF-1.7');
   assert.equal(fragment.headers['content-range'], 'bytes 0-7/' + file.length);
+  const firstBlock = await request('/api/document-transfer', { headers: { Cookie: cookie, Origin: proxyOrigin,
+    'X-C2W-Client': cfg.clientId, 'X-C2W-CSRF': cfg.csrf, 'X-C2W-Document': notice.documentTransfer.ticket,
+    'X-C2W-Block': 'bytes=0-7' } });
+  assert.equal(firstBlock.status, 200);
+  assert.equal(firstBlock.headers['x-c2w-block'], 'bytes 0-7/' + file.length);
+  assert.equal(firstBlock.body, fragment.body);
+  assert.equal((await getFile({ 'X-C2W-Block': 'bytes=1-4' })).status, 400);
   assert.match(fragment.headers['cache-control'], /no-store/);
   assert.equal((await getFile({ Range: 'bytes=99999999-' })).status, 416);
   assert.equal((await getFile({ Cookie: '' })).status, 401);
