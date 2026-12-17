@@ -181,7 +181,38 @@ test('side chat adapter restores and synchronizes tabs without loading unused ta
     await wait(20);
     assert.equal(sent.at(-1).tabs.length, 0);
     assert.equal(updated.inspect().error, '');
+    // A successful initial route is also a completed restore. New Chat
+    // must not navigate back to the last thread, even if its row is visible.
+    const parent = scope.value;
+    scope.value = { routeKind: 'new-thread-panel', pathname: '/new', search: '' };
+    mutationCallback();
+    await wait(190);
+    assert.equal(rowClicks, 1, 'do not restore the last thread again on New Chat');
+    assert.equal(updated.inspect().parent, null);
     updated.stop();
+
+    const mobile = { ...element, __reactFiber$fixture: undefined,
+      getAttribute: name => name === 'data-app-action-sidebar-thread-id' ? 'local:parent' : null };
+    const originalQuery = document.querySelectorAll;
+    document.querySelectorAll = selector => selector.includes('data-interactive-row-button') ?
+      (selector.includes('data-app-action-sidebar-thread-row') ? [mobile] : []) : originalQuery(selector);
+    const restore = () => globalThis.__codex2webInstallSideChatSync({ emitInitial: false,
+      send() {}, recentConversation: { routeKind: 'local-thread', conversationId: 'parent' } });
+    const cancelled = restore();
+    adapters.push(cancelled);
+    cancelled.cancelRecentRestore();
+    await wait(160);
+    assert.equal(rowClicks, 1, 'explicit navigation wins even before the first bind');
+    cancelled.stop();
+    const fallback = restore();
+    adapters.push(fallback);
+    await wait(240);
+    assert.equal(rowClicks, 2, 'the mobile thread row is still usable for a genuine cold start');
+    assert.equal(fallback.inspect().resumed, true);
+    assert.equal(fallback.inspect().parent?.conversationId, 'parent');
+    fallback.stop();
+    document.querySelectorAll = originalQuery;
+    scope.value = parent;
     const keys = { route: 'token', controller: 'ctrl', open: 'shown', activate: 'select', hide: 'collapse' };
     modules.tSEg = { token: routeToken };
     modules.QcW8 = { shown: openSignal };

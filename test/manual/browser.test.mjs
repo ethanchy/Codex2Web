@@ -15,6 +15,7 @@ import { PROJECT_ROOT } from '../../src/paths.mjs';
 import { AsarReader } from '../../src/asar.mjs';
 import { extractStartupIcon } from '../../src/icon.mjs';
 import { fileTreeChunk } from '../../src/workspace-file-tree.mjs';
+import { inspectWorkspaceTree } from './helpers/workspace-tree.mjs';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, timeout = 15000) { const end = Date.now() + timeout; while (Date.now() < end) { try { const result = await fn(); if (result) return result; } catch {} await wait(100); } throw new Error('Condition timed out'); }
@@ -346,6 +347,29 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     assert.deepEqual(result, { original:true, rootPending:['src/', 'README.md'],
       comparisonPending:['src/', 'README.md'], ready:['Changes', 'src/', 'README.md'] });
   });
+  await t.test('file tree diagnostics count reachable rows in light and shadow DOM', async () => {
+    const counts = await client.evaluate(`(() => {
+      const inspect = ${inspectWorkspaceTree};
+      const panel = document.createElement('aside');
+      panel.style.cssText = 'position:fixed;top:60px;left:20px;width:200px;z-index:2147483647';
+      panel.innerHTML = '<div role="treeitem" style="height:28px">Normal</div><file-tree-container></file-tree-container>';
+      document.body.append(panel);
+      try {
+        const host = panel.querySelector('file-tree-container');
+        host.style.display = 'block';
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = '<div role="treeitem" style="height:28px">Folder</div><div role="treeitem" hidden>Hidden</div>';
+        const before = inspect(panel);
+        host.hidden = true;
+        host.style.display = 'none';
+        return [before, inspect(panel)];
+      } finally { panel.remove(); }
+    })()`);
+    assert.deepEqual(counts, [
+      { hosts: 1, shadowRoots: 1, rows: 3, reachable: 2 },
+      { hosts: 1, shadowRoots: 1, rows: 3, reachable: 1 },
+    ]);
+  });
   await t.test('legacy WebViews receive URL and asynchronous WASM compatibility', async () => {
     const override = await client.command('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{const NativeModule=WebAssembly.Module,NativeInstance=WebAssembly.Instance;function BlockedModule(value){const size=value?.byteLength??value?.length??0;if(size>4096)throw new RangeError('synchronous wasm compile blocked by fixture');return new NativeModule(value)}function BlockedInstance(){throw new RangeError('synchronous wasm instantiate blocked by fixture')}BlockedModule.prototype=NativeModule.prototype;BlockedInstance.prototype=NativeInstance.prototype;Object.setPrototypeOf(BlockedModule,NativeModule);Object.setPrototypeOf(BlockedInstance,NativeInstance);Object.defineProperty(WebAssembly,'Module',{value:BlockedModule,configurable:true,writable:true});Object.defineProperty(WebAssembly,'Instance',{value:BlockedInstance,configurable:true,writable:true});Object.defineProperty(URL,'parse',{value:undefined,configurable:true,writable:true});Object.defineProperty(URL,'canParse',{value:undefined,configurable:true,writable:true})})()` });
     try {
@@ -468,7 +492,20 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('window.fixtureConversationNavigations===1&&document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")'));
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")'));
-  await client.evaluate('document.querySelector("#fixture-new-chat").click()');
+  await client.evaluate(`(() => {
+    const action = document.querySelector('#fixture-new-chat');
+    action.style.cssText = 'position:fixed;top:54px;left:8px;width:345px;height:30px;z-index:10';
+    document.querySelector('#fixture-sidebar-shell nav').append(action);
+  })()`);
+  await wait(220);
+  const newChatPoint = await client.evaluate(`(() => {
+    const e = document.querySelector('#fixture-new-chat'), box = e.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    return box.width && e.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+  })()`);
+  assert.ok(newChatPoint, 'the New Chat navigation row near the titlebar must remain visible');
+  await client.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [newChatPoint] });
+  await client.command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await until(() => client.evaluate('window.fixtureNewChats===1&&document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")'));
   await client.evaluate('document.querySelector("#fixture-sidebar-toggle").click()');
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")'));
