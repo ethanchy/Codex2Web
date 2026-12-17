@@ -920,6 +920,9 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-full-toggle]')) if (element !== threadRightToggle) element.removeAttribute('data-c2w-mobile-right-full-toggle');
     if (mobileSidebarMedia.matches) {
       for (const control of document.querySelectorAll('button,[role="button"],[role="menuitem"]')) {
+        // The navigation's New Chat row is inside the titlebar's Y range
+        // on narrow screens. It is not a duplicate titlebar control.
+        if (leftPanel?.contains(control)) continue;
         const rect = control.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0 || rect.top > 110 || control === threadRightToggle) continue;
         const label = sidebarLabel(control);
@@ -947,9 +950,12 @@
     setTimeout(scheduleMobileSidebarSync, 0);
   }, true);
   document.addEventListener('click', event => {
-    if (!mobileSidebarMedia.matches || !document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open')) return;
-    const panel = document.querySelector('[data-c2w-mobile-left-panel]');
+    const panel = event.target?.closest?.('.app-shell-left-panel');
+    if (!panel) return;
     if (!isSidebarConversationNavigation(event.target, panel)) return;
+    // User navigation takes precedence even while the initial route is binding.
+    sideChatSync?.cancelRecentRestore?.();
+    if (!mobileSidebarMedia.matches || !document.documentElement.hasAttribute('data-c2w-mobile-left-panel-open')) return;
     const toggle = findSidebarToggle();
     setTimeout(() => {
       const current = toggle?.isConnected ? toggle : findSidebarToggle();

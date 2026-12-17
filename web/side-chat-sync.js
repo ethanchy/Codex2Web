@@ -154,6 +154,8 @@
     }
 
     function conversationIdForRow(element) {
+      const threadKey = element.getAttribute?.('data-app-action-sidebar-thread-id');
+      if (threadKey?.startsWith('local:')) return threadKey.slice(6);
       const key = Object.getOwnPropertyNames(element || {}).find(name => name.startsWith('__reactFiber$'));
       for (let fiber = key ? element[key] : null, depth = 0; fiber && depth < 18; fiber = fiber.return, depth++) {
         for (const props of [fiber.memoizedProps, fiber.pendingProps]) {
@@ -166,7 +168,8 @@
     }
 
     function findRecentRow(conversationId) {
-      const matches = [...document.querySelectorAll('[data-interactive-row-button="true"]')].filter(element => conversationIdForRow(element) === conversationId);
+      const rows = document.querySelectorAll('[data-interactive-row-button="true"],[role="button"][data-app-action-sidebar-thread-row][data-app-action-sidebar-thread-id]');
+      const matches = [...rows].filter(element => conversationIdForRow(element) === conversationId);
       return matches.find(visible) || matches[0] || null;
     }
 
@@ -213,7 +216,10 @@
     }
 
     async function restoreRecent(scope) {
-      if (resumeFinished || parentOf(scope?.value) || !options.recentConversation) return false;
+      // A direct initial route can land on a thread without a sidebar click.
+      // Once there, returning home means New Chat, never another cold start.
+      if (parentOf(scope?.value)) resumeFinished = true;
+      if (resumeFinished || !options.recentConversation) return false;
       if (!resumeDeadline) {
         resumeDeadline = Date.now() + 15000;
         options.onRecentTiming?.('sidebarLookupMs');
@@ -338,6 +344,7 @@
     }, 1500);
 
     return {
+      cancelRecentRestore() { resumeFinished = true; },
       hasLocalThread(conversationId) {
         if (!officialUiReady()) return false;
         const active = parentOf(current?.scope?.value);
