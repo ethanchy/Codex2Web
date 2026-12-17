@@ -27,7 +27,8 @@ import { preloadTags } from './startup-preloads.mjs';
 import { resolveDesktopProfile, profileStatus } from './desktop-compat.mjs';
 import { queuePortRequest } from './startup-batches.mjs';
 
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+const compressibleAsset = /\.(?:m?js|css|svg|json|wasm)$/;
 const clientPattern = /^[a-f0-9-]{36}$/;
 const unzip = promisify(gunzip);
 const { version } = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
@@ -446,7 +447,7 @@ export async function startGateway(options = {}) {
         if (relative.includes('\\') || relative.split('/').some(part => !part || part === '..' || part === '.')) return json(res, { error: 'Unsafe resource path' }, 403);
         const entry = `webview/${relative}`;
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
-        const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
+        const encoding = contentEncoding(req.headers['accept-encoding'], compressibleAsset.test(relative));
         const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === profile.tree;
         const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === profile.dot;
         // On 26.1209 the theme hook and Dot provider share the same bundle.
@@ -697,7 +698,7 @@ export async function startGateway(options = {}) {
             ...startupHeaders, Vary: 'Accept-Encoding', ...(value.encoding !== 'identity' ? { 'Content-Encoding': value.encoding } : {}) });
           return res.end(value.data);
         }
-        const encoding = contentEncoding(req.headers['accept-encoding'], /\.(?:js|css|svg|json|wasm)$/.test(relative));
+        const encoding = contentEncoding(req.headers['accept-encoding'], compressibleAsset.test(relative));
         const value = await assets.get(`${app.fingerprint}:${entry}`, () => archive.readAsync(entry), encoding);
         return sendResource(req, res, value, mime[path.extname(relative)] || 'application/octet-stream', versioned ? 'private, max-age=31536000, immutable' : 'private, no-cache');
       }

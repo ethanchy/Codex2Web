@@ -88,7 +88,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const candidates = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
   // Hosted Windows images can be updating Chrome on first launch. Prefer their
   // installed system browser in CI; do not install or use a user's profile.
-  const chrome = (process.env.CI ? candidates.toReversed() : candidates).find(fs.existsSync);
+  const chrome = process.env.CODEX2WEB_TEST_BROWSER || (process.env.CI ? candidates.toReversed() : candidates).find(fs.existsSync);
   if (!chrome) { t.skip('No installed browser for protocol conformance test'); return; }
   const work = path.join(PROJECT_ROOT, 'work'); fs.mkdirSync(work, { recursive: true });
   const dir = fs.mkdtempSync(path.join(work, 'integration-'));
@@ -162,6 +162,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   const customPayload = Buffer.alloc(5001), fixtureWasm = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0]), leb128(customPayload.length), customPayload]);
   const fixtureWasmScript = `const encoded=atob("${fixtureWasm.toString('base64')}"),bytes=new Uint8Array(encoded.length);for(let i=0;i<encoded.length;i++)bytes[i]=encoded.charCodeAt(i);new WebAssembly.Module(bytes);`;
   writeAsar(asarPath, { 'webview/index.html': webHtml.replace('</body>', `<script src="/assets/test-root.js"></script>${startupLogo}</body>`),
+    'webview/assets/pdf.worker.min.abcdef0123.mjs': 'export const ready = true; self.postMessage(ready);',
     ['webview/' + fileTreeChunk]: `
       const a={jsx:(component,props)=>component(props)},u={A:props=>props.rows};
       export const views={WorkspaceFileTreeContent: function(e,X,Y,r,et){
@@ -331,6 +332,13 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('typeof window.probePort === "function"'));
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
+  await t.test('authenticated PDF worker starts as a module in a real browser', async () => {
+    assert.equal(await client.evaluate(`new Promise((resolve, reject) => {
+      const worker = new Worker('/assets/pdf.worker.min.abcdef0123.mjs', { type: 'module' });
+      worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+      worker.onerror = () => { worker.terminate(); reject(new Error('PDF module did not start')); };
+    })`), true);
+  });
   assert.equal(await client.evaluate('window.probeMoveBefore()'), true);
   await t.test('Files tab renders directory rows while Git is pending, then includes changes when ready', async () => {
     const result = await client.evaluate(`(async () => {
@@ -448,6 +456,41 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     } finally {
       await client.evaluate("document.querySelector('#tab-layout-probe').remove()");
     }
+  });
+  await t.test('a phone document selection makes room once, without hiding manually reopened files', async () => {
+    await client.evaluate(`(() => {
+      const right = document.createElement('aside');
+      right.id = 'fixture-document'; right.dataset.appShellFocusArea = 'right-panel';
+      right.innerHTML = '<div data-app-shell-tab-panel-controller="right">' +
+        '<button data-viewer-selected="true" aria-pressed="true" aria-label="Hide files">Files</button>' +
+        '<file-tree-container></file-tree-container><div id="fixture-viewer">Preview</div></div>';
+      const tree = right.querySelector('file-tree-container').attachShadow({ mode: 'open' });
+      tree.innerHTML = '<div role="treeitem" data-item-type="file">Select</div>';
+      const toggle = right.querySelector('button');
+      toggle.onclick = () => { toggle.ariaPressed = String(toggle.ariaPressed !== 'true'); };
+      document.body.append(right);
+    })()`);
+    try {
+      for (const [name, panel, pressed] of [
+        ['notes.txt', 'text-preview', 'true'], ['test.docx', 'docx-preview-panel', 'false'],
+        ['test.PDF', 'artifact-pdf-preview-panel', 'false'],
+      ]) {
+        await client.evaluate(`(() => {
+          const row = document.querySelector('#fixture-document file-tree-container').shadowRoot.firstElementChild;
+          row.dataset.itemPath = ${JSON.stringify(name)};
+          row.click();
+          document.querySelector('#fixture-viewer').dataset.testid = ${JSON.stringify(panel)};
+        })()`);
+        await wait(180);
+        const button = 'document.querySelector("#fixture-document button")';
+        assert.equal(await client.evaluate(button + '.ariaPressed'), pressed, name);
+        if (pressed === 'false') {
+          await client.evaluate(button + '.click()');
+          await wait(180);
+          assert.equal(await client.evaluate(button + '.ariaPressed'), 'true');
+        }
+      }
+    } finally { await client.evaluate('document.getElementById("fixture-document").remove()'); }
   });
   await client.evaluate('window.installMobileSidebarFixture();document.querySelector("#fixture-sidebar-toggle").click()');
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&getComputedStyle(document.querySelector("#fixture-sidebar-shell")).display==="none"&&getComputedStyle(document.querySelector("#fixture-sidebar-toggle")).display!=="none"&&document.querySelector("#fixture-sidebar-main").getBoundingClientRect().width>=389'));

@@ -28,7 +28,7 @@ test('launcher icons are real PNGs, with bounded dimensions and no arbitrary fil
   assert.equal(requests.length, 2);
 });
 
-test('worker handles entry navigations only; offline response contains no private page', async () => {
+test('worker limits offline fallback to entry navigations and contains no private page', async () => {
   const events = {}, origin = 'https://fixture.example';
   let online = true, requests = 0;
   const self = { location: { origin }, addEventListener: (type, listener) => { events[type] = listener; } };
@@ -61,6 +61,37 @@ test('worker handles entry navigations only; offline response contains no privat
   assert.equal(request('/', { mode: 'cors' }), undefined);
   assert.equal(request('/', { destination: 'iframe' }), undefined);
   assert.equal(requests, 2);
+});
+
+test('only a stale same-origin PDF worker is reloaded, never relabeled or cached by the PWA', async () => {
+  const origin = 'https://preview.example', events = {}, modes = [];
+  const self = { location: { origin }, addEventListener(type, fn) { events[type] = fn; } };
+  const stale = new Response('old', { headers: { 'Content-Type': 'application/octet-stream' } });
+  const fresh = new Response('new', { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });
+  let first = stale;
+  runInNewContext(readFileSync(new URL('../web/sw.js', import.meta.url), 'utf8'), {
+    self, URL, Response, fetch: async (req, init) => {
+      modes.push(init?.cache);
+      return init?.cache === 'reload' ? fresh : first;
+    },
+  });
+  const url = origin + '/assets/pdf.worker.min.abcdef0123.mjs';
+  const probe = (overrides = {}) => {
+    let value;
+    events.fetch({ request: { method: 'GET', destination: 'worker', url, ...overrides }, respondWith(p) { value = p; } });
+    return value;
+  };
+  assert.equal(await probe(), fresh);
+  assert.deepEqual(modes, [undefined, 'reload']);
+  first = fresh;
+  assert.equal(await probe(), fresh);
+  first = new Response(null, { status: 401 });
+  assert.equal(await probe(), first);
+  assert.equal(modes.length, 4);
+  assert.equal(probe({ url: url.replace(origin, 'https://other.example') }), undefined);
+  assert.equal(probe({ url: origin + '/assets/other.mjs' }), undefined);
+  assert.equal(probe({ method: 'POST' }), undefined);
+  assert.equal(probe({ destination: 'image' }), undefined);
 });
 
 function loginFixture({ search = '?launch=pwa', standalone = false, status = 204, timeout = false } = {}) {

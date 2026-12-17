@@ -771,6 +771,36 @@
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
   let mobileSidebarTimer, mobileSidebarSettleTimer, mobileLeftCloseButton;
+  let pendingDocumentPreview = null;
+  // A 390px phone can otherwise have just 156px left for a full page.
+  // Follow only a direct file selection, not a restored tab or a folder click.
+  document.addEventListener('click', event => {
+    pendingDocumentPreview = null;
+    if (!mobileSidebarMedia.matches || event.button !== 0 || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || event.target?.localName !== 'file-tree-container') return;
+    const row = event.composedPath().find(node => node.matches?.('[role="treeitem"][data-item-type="file"]'));
+    const ext = row?.dataset.itemPath?.split('.').pop().toLowerCase();
+    const panel = event.target.closest('aside[data-app-shell-focus-area="right-panel"]');
+    if (!panel || (ext !== 'docx' && ext !== 'pdf')) return;
+    pendingDocumentPreview = { panel, expires: performance.now() + 10000,
+      selector: ext === 'pdf' ? '[data-testid="artifact-pdf-preview-panel"]' : '[data-testid="docx-preview-panel"]' };
+    scheduleMobileSidebarSync();
+  }, true);
+  function fitMobileDocument(panel) {
+    const pick = pendingDocumentPreview;
+    if (!pick) return;
+    if (!mobileSidebarMedia.matches || !pick.panel.isConnected || performance.now() > pick.expires) {
+      pendingDocumentPreview = null; return;
+    }
+    if (panel !== pick.panel) return;
+    const preview = [...panel.querySelectorAll(pick.selector)].find(node => node.getBoundingClientRect().width > 0);
+    const tab = preview?.closest('[data-app-shell-tab-panel-controller="right"]');
+    if (!tab?.querySelector('file-tree-container')) return;
+    const toggle = tab.querySelector('button[data-viewer-selected="true"][aria-pressed="true"]');
+    if (!toggle || !/^(隐藏文件|hide files)$/i.test(sidebarLabel(toggle))) return;
+    pendingDocumentPreview = null;
+    toggle.click(); // Let the native viewer resize; the user can reopen Files.
+  }
   const sidebarLabel = element => String(element?.getAttribute('aria-label') || element?.getAttribute('title') || element?.textContent || '').trim();
   const sidebarToggleState = element => {
     const label = sidebarLabel(element);
@@ -934,6 +964,7 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);
+    fitMobileDocument(threadRightPanel);
   }
   function scheduleMobileSidebarSync() {
     if (!mobileSidebarTimer) mobileSidebarTimer = setTimeout(syncMobileSidebar, 0);

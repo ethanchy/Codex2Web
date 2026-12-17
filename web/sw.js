@@ -1,10 +1,25 @@
 // Online-only gateway. Never store an authenticated page, snapshot, message,
-// API response or credential. Only handle top-level entry navigations.
+// API response or credential. Offline fallback is for entry navigations only.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', event => {
   const request = event.request;
-  if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document') return;
+  if (request.method !== 'GET') return;
+  // Older gateways marked the hashed PDF module immutable for a year but
+  // served it as binary. Refresh only that stale HTTP cache entry, without
+  // promoting arbitrary responses to scripts or clearing site/login data.
+  if (request.destination === 'worker') {
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin || !/\/assets\/pdf\.worker(?:\.min)?\.[a-f0-9]+\.mjs$/i.test(url.pathname)) return;
+    event.respondWith(fetch(request).then(response => {
+      if (response.ok && /^application\/octet-stream(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+        return fetch(request, { cache: 'reload' });
+      }
+      return response;
+    }));
+    return;
+  }
+  if (request.mode !== 'navigate' || request.destination !== 'document') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || !['/', '/codex/', '/codex/index.html'].includes(url.pathname)) return;
   event.respondWith(fetch(request).catch(() => new Response(`<!doctype html>
