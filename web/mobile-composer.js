@@ -133,6 +133,87 @@
     clearSwipe();
     if (current.dragging && dy >= 52 && duration <= 1400) { event.preventDefault(); collapse(current.root); }
   }
+  // Leave native keyboard resizing/panning enabled. Some standalone windows
+  // only resize the visual viewport; others expose actual keyboard geometry.
+  function installKeyboardFit() {
+    const viewport = globalThis.visualViewport;
+    const keyboard = navigator.virtualKeyboard;
+    if (!viewport && !keyboard) return;
+    const html = document.documentElement;
+    const events = new AbortController();
+    const options = { signal: events.signal, passive: true };
+    let owner, frame, settle, hold;
+    function reset() {
+      if (!owner) return;
+      owner = null;
+      html.removeAttribute('data-c2w-keyboard-fit');
+      html.style.removeProperty('--c2w-keyboard-bottom');
+    }
+    function measure() {
+      frame = 0;
+      if (hold) return;
+      const editor = document.activeElement;
+      if (document.hidden || !touchMode() || !editor?.matches?.(editorSelector) ||
+          Math.abs((viewport?.scale || 1) - 1) > 0.02) return reset();
+      const composer = editor.closest(composerRootSelector);
+      if (!composer || composer.hasAttribute('data-c2w-composer-collapsed')) return reset();
+      const box = composer.getBoundingClientRect();
+      if (!box.width || !box.height) return reset();
+
+      // These coordinates share the layout viewport origin. A browser that
+      // has already resized or scrolled to reveal the editor owes no inset.
+      const height = html.clientHeight;
+      let bottom = height;
+      if (viewport?.height > 0 && height - viewport.height >= Math.max(90, Math.min(140, height * 0.15))) {
+        bottom = Math.min(bottom, viewport.height + Math.max(0, viewport.offsetTop || 0));
+      }
+      const rect = keyboard?.boundingRect;
+      if (rect?.height > 0 && rect.width > 0) {
+        const top = rect.top ?? rect.y, left = rect.left ?? rect.x;
+        if (top > 0 && top + rect.height > box.top && left < box.right && left + rect.width > box.left) {
+          bottom = Math.min(bottom, top);
+        }
+      }
+      // Don't re-test the already lifted box as if the keyboard had closed.
+      if (bottom >= height - 1 || (composer !== owner && box.bottom <= bottom + 1)) return reset();
+      owner = composer;
+      html.style.setProperty('--c2w-keyboard-bottom', Math.floor(bottom) + 'px');
+      html.toggleAttribute('data-c2w-keyboard-fit', true);
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(measure);
+    }
+    function refresh() {
+      schedule();
+      clearTimeout(settle);
+      settle = setTimeout(schedule, 260);
+    }
+    function release() {
+      if (!hold) return;
+      clearTimeout(hold); hold = null; refresh();
+    }
+    function clear() {
+      clearTimeout(hold); hold = null;
+      clearTimeout(settle); cancelAnimationFrame(frame); frame = 0;
+      reset();
+    }
+    // On touch, a button press may blur the editor before click. Hold the
+    // layout until dispatch so the send button can't move out from under it.
+    document.addEventListener('pointerdown', event => {
+      if (!owner || !owner.contains(event.target) || !event.target.closest?.('button,[role="button"]')) return;
+      clearTimeout(hold); hold = setTimeout(release, 700);
+    }, { ...options, capture: true });
+    for (const event of ['click', 'pointercancel']) document.addEventListener(event, release, { ...options, capture: true });
+    for (const event of ['focusin', 'focusout', 'visibilitychange']) document.addEventListener(event, refresh, options);
+    for (const event of ['resize', 'pageshow', 'orientationchange']) addEventListener(event, refresh, options);
+    addEventListener('pagehide', clear, options);
+    viewport?.addEventListener('resize', refresh, options);
+    viewport?.addEventListener('scroll', schedule, options);
+    keyboard?.addEventListener('geometrychange', refresh, options);
+    schedule();
+    return { check() { if (owner && !owner.isConnected) reset(); }, stop() { events.abort(); clear(); } };
+  }
+  let keyboardFit;
   function mediaChanged() { if (!touchMode()) expand(); else syncRoots(); }
   function start() {
     if (stopped || observer) return;
@@ -140,7 +221,9 @@
     document.addEventListener('touchmove', touchMove, { capture: true, passive: false });
     document.addEventListener('touchend', touchEnd, { capture: true, passive: false });
     document.addEventListener('touchcancel', cancelTouch, true);
-    observer = new MutationObserver(syncRoots); observer.observe(document.body, { childList: true, subtree: true });
+    keyboardFit = installKeyboardFit();
+    observer = new MutationObserver(() => { keyboardFit?.check(); syncRoots(); });
+    observer.observe(document.body, { childList: true, subtree: true });
     touchMedia.addEventListener?.('change', mediaChanged); compactMedia.addEventListener?.('change', mediaChanged);
     syncRoots();
   }
@@ -153,6 +236,7 @@
     stop() {
       if (stopped) return;
       stopped = true; cancelTouch(); expand(); observer?.disconnect(); observer = null;
+      keyboardFit?.stop();
       document.removeEventListener('touchstart', touchStart, true); document.removeEventListener('touchmove', touchMove, true);
       document.removeEventListener('touchend', touchEnd, true); document.removeEventListener('touchcancel', cancelTouch, true);
       touchMedia.removeEventListener?.('change', mediaChanged); compactMedia.removeEventListener?.('change', mediaChanged);

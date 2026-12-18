@@ -482,6 +482,50 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   });
   await client.command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await client.command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await t.test('the keyboard fits the workspace once without moving an already visible composer', async () => {
+    const result = await client.evaluate(`(async () => {
+      const root = document.createElement('div');
+      root.id = 'root';
+      root.style.cssText = 'position:fixed;inset:0;height:100svh;overflow:hidden;z-index:100000';
+      root.innerHTML = '<div data-app-shell-frame style="--codex-window-zoom:1;position:relative;height:calc(100svh / var(--codex-window-zoom))">' +
+        '<div data-codex-composer-root style="position:absolute;bottom:12px;width:100%;height:90px">' +
+        '<div id="ime-edit" data-codex-composer="true" data-virtualkeyboard="true" contenteditable="true" style="height:48px"></div>' +
+        '<button type="button" aria-label="Send">Send</button></div></div>';
+      document.body.append(root);
+      const editor = root.querySelector('#ime-edit'), action = root.querySelector('button');
+      const vv = visualViewport, initial = document.documentElement.clientHeight;
+      const sync = async (height, offsetTop = 0, scale = 1) => {
+        for (const [k,v] of Object.entries({height,offsetTop,scale})) Object.defineProperty(vv,k,{configurable:true,value:v});
+        vv.dispatchEvent(new Event('resize'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return root.querySelector('[data-app-shell-frame]').offsetHeight;
+      };
+      try {
+        editor.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch'}));
+        editor.focus();
+        const focused = document.activeElement === editor;
+        const small = initial - 310;
+        const zoom = await sync(small,0,1.5), panned = await sync(small,310);
+        const fitted = await sync(small), again = await sync(small);
+        const visible = editor.getBoundingClientRect().bottom <= small && action.getBoundingClientRect().bottom <= small;
+        const partial = await sync(small,60);
+        const restored = await sync(initial);
+        await sync(small);
+        action.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch'}));
+        editor.blur();
+        const untilClick = await sync(initial);
+        action.click();
+        const afterClick = await sync(initial);
+        return { initial, focused, zoom, panned, fitted, again, visible, partial, restored, untilClick, afterClick };
+      } finally {
+        for (const k of ['height','offsetTop','scale']) delete vv[k];
+        root.remove(); vv.dispatchEvent(new Event('resize'));
+      }
+    })()`);
+    const { initial } = result;
+    assert.deepEqual(result, { initial, focused: true, zoom: initial, panned: initial, fitted: initial - 310,
+      again: initial - 310, visible: true, partial: initial - 250, restored: initial, untilClick: initial - 310, afterClick: initial });
+  });
   await t.test('mobile right tabs clear the clip layer and reveal an off-screen selection', async () => {
     const fixture = `<section id="tab-layout-probe">
       <aside data-app-shell-focus-area="right-panel" style="width:320px;height:400px"></aside>

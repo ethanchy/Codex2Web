@@ -44,6 +44,18 @@ const pwaHead = '<link rel="manifest" href="/manifest.webmanifest">' +
 const pwaFiles = new Map([['/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
   ['/sw.js', mime['.js']], ['/pwa.js', mime['.js']]]);
 
+// Ask the browser to make room for the IME before the workspace is laid out.
+// Preserve the App's zoom, cutout and other viewport settings.
+function workspaceViewport(html) {
+  const viewport = /<meta\b(?=[^>]*\bname\s*=\s*["']viewport["'])[^>]*>/i;
+  const policy = 'interactive-widget=resizes-content';
+  if (!viewport.test(html)) return html.replace('</head>', `<meta name="viewport" content="width=device-width, initial-scale=1, ${policy}"></head>`);
+  return html.replace(viewport, tag => tag.replace(/\bcontent\s*=\s*(["'])(.*?)\1/i, (_, quote, content) => {
+    const options = content.split(/[,;]/).map(part => part.trim()).filter(part => part && !/^interactive-widget\s*=/i.test(part));
+    return 'content=' + quote + [...options, policy].join(', ') + quote;
+  }));
+}
+
 async function readBody(req, max = 8 * 1024 * 1024) {
   const chunks = []; let bytes = 0;
   for await (const chunk of req) { bytes += chunk.length; if (bytes > max) throw new Error('请求超过大小限制'); chunks.push(chunk); }
@@ -686,7 +698,7 @@ export async function startGateway(options = {}) {
             ...(dotRelay ? { dotRelay: true } : {}) }).replaceAll('<', '\\u003c');
           let html = data.toString('utf8').replace(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '');
           if (relative === 'index.html') {
-            html = html.replace(/<link\b[^>]*\brel=["']manifest["'][^>]*>/gi, '').replace('</head>', pwaHead + '</head>');
+            html = workspaceViewport(html).replace(/<link\b[^>]*\brel=["']manifest["'][^>]*>/gi, '').replace('</head>', pwaHead + '</head>');
           }
           const initialRoute = route && snapshot.knownRecentThread === true && !/<meta\b[^>]*\bname\s*=\s*["']initial-route["']/i.test(html)
             ? `<meta name="initial-route" content="${route}">` : '';
