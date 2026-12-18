@@ -487,9 +487,10 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       const root = document.createElement('div');
       root.id = 'root';
       root.style.cssText = 'position:fixed;inset:0;height:100svh;overflow:hidden;z-index:100000';
-      root.innerHTML = '<div data-codex-composer-root style="position:absolute;bottom:12px;width:100%;height:90px">' +
+      root.innerHTML = '<div data-app-shell-frame style="--codex-window-zoom:1;position:relative;height:calc(100svh / var(--codex-window-zoom))">' +
+        '<div data-codex-composer-root style="position:absolute;bottom:12px;width:100%;height:90px">' +
         '<div id="ime-edit" data-codex-composer="true" data-virtualkeyboard="true" contenteditable="true" style="height:48px"></div>' +
-        '<button type="button" aria-label="Send">Send</button></div>';
+        '<button type="button" aria-label="Send">Send</button></div></div>';
       document.body.append(root);
       const editor = root.querySelector('#ime-edit'), action = root.querySelector('button');
       const vv = visualViewport, initial = document.documentElement.clientHeight;
@@ -497,7 +498,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
         for (const [k,v] of Object.entries({height,offsetTop,scale})) Object.defineProperty(vv,k,{configurable:true,value:v});
         vv.dispatchEvent(new Event('resize'));
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return root.offsetHeight;
+        return root.querySelector('[data-app-shell-frame]').offsetHeight;
       };
       try {
         editor.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch'}));
@@ -506,7 +507,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
         const small = initial - 310;
         const zoom = await sync(small,0,1.5), panned = await sync(small,310);
         const fitted = await sync(small), again = await sync(small);
-        const visible = action.getBoundingClientRect().bottom <= small;
+        const visible = editor.getBoundingClientRect().bottom <= small && action.getBoundingClientRect().bottom <= small;
         const partial = await sync(small,60);
         const restored = await sync(initial);
         await sync(small);

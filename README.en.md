@@ -115,6 +115,10 @@ After a disconnect the gateway retains the page’s native ports for ten minutes
 
 In touch browsers, initial load, conversation switching / creation, sidebar expansion, and tapping Send no longer focus text-entry controls automatically. Pressing the primary Send button blocks the later official refocus immediately but delays blur until the current click and send handler have completed, so the first tap still sends. Directly touching any input still focuses it. External-keyboard intent, mouse devices, and the official desktop app remain unchanged. Narrow mobile browsers that report touch points are covered even when their pointer media query is incomplete.
 
+### On-screen keyboard
+
+The workspace first asks the browser to resize the layout. If the focused touch composer is still obscured, it uses the visible viewport and available keyboard bounds to limit workspace height until dismissal. It skips pinch zoom and does not add a second offset when native resizing or panning already keeps the composer visible. A browser reporting neither a viewport change nor keyboard geometry cannot be compensated reliably.
+
 ### Collapsible touch composer
 
 Swipe down by roughly 52px from the main chat input to collapse the full composer into a flat bottom capsule and release more height for the conversation. Drafts, attachments, and the official editor instance remain mounted. Tap the capsule to restore the composer without opening the keyboard automatically. The collapsed preference follows in-page conversation changes until it is explicitly expanded; mouse devices and the official desktop app are unchanged.

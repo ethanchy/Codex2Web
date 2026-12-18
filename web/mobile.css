@@ -10,6 +10,11 @@ html[data-c2w-keyboard-fit] #root {
   max-height: var(--c2w-keyboard-bottom) !important;
 }
 
+/* The desktop shell sizes itself against 100svh, independently of #root. */
+html[data-c2w-keyboard-fit] [data-app-shell-frame] {
+  max-height: calc(var(--c2w-keyboard-bottom) / var(--codex-window-zoom, 1)) !important;
+}
+
 #codex2web-status {
   position: fixed;
   z-index: 2147483646;
