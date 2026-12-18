@@ -3,6 +3,13 @@ body {
   overscroll-behavior: none;
 }
 
+/* Limit the whole workspace, not just the editor: keep the transcript,
+   caret and send controls in the same layout while the keyboard is up. */
+html[data-c2w-keyboard-fit] body,
+html[data-c2w-keyboard-fit] #root {
+  max-height: var(--c2w-keyboard-bottom) !important;
+}
+
 #codex2web-status {
   position: fixed;
   z-index: 2147483646;

@@ -80,6 +80,7 @@ test('real-time transport authenticates upgrade, isolates clients and preserves 
   assert.ok(a.html.includes('/codex/_v/fixture-hash/'));
   assert.match(a.html, /touch-focus\.js\?v=/);
   assert.match(a.html, /mobile-composer\.js\?v=/);
+  assert.match(a.html, /<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">/);
   assert.match(a.html, /side-chat-sync\.js\?v=/);
   assert.equal(a.cfg.dotRelay, undefined);
   assert.notEqual(a.cfg.clientId, b.cfg.clientId);
@@ -351,7 +352,7 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const dotVariantAsset = dotSocketAsset(dotSocketChunk);
   const provider = 'export const fixture={BCjz:(function(e,t,n){class Client{getTopic(e){let t=this.topics.get(e);return t;}}class Transport{open(t){let n=new WebSocket(t);this.socket=n,n.addEventListener("open",()=>{});}}}),Gm6g:(function(e,t,n){})};' +
     'export const themes=' + themeFixture + ';';
-  writeAsar(asarPath, { 'webview/index.html': `<html><head><meta name="codex-primary-runtime-preload" content="/${dotSocketChunk}"></head><body>fixture</body></html>`,
+  writeAsar(asarPath, { 'webview/index.html': `<html><head><meta content='width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-visual' name='viewport' /><meta name="codex-primary-runtime-preload" content="/${dotSocketChunk}"></head><body>fixture</body></html>`,
     'webview/assets/pdf.worker.min.abcdef0123.mjs': 'export const ready = true;',
     'webview/assets/document.bin': 'binary fixture',
     ['webview/' + dotSocketChunk]: provider, ['webview/' + previousDotSocketChunk]: provider,
@@ -444,6 +445,9 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   const page = await request('/codex/index.html', { headers: { Cookie: cookie } });
   assert.equal(page.status, 200);
   assert.equal(page.body.match(/rel="manifest" href="\/manifest.webmanifest"/g)?.length, 1);
+  assert.equal(page.body.match(/name=["']viewport["']/gi)?.length, 1);
+  assert.equal(page.body.match(/interactive-widget=/g)?.length, 1);
+  assert.match(page.body, /width=device-width, initial-scale=1\.0, viewport-fit=cover, interactive-widget=resizes-content/);
   assert.match(page.body, /<script defer src="\/pwa\.js\?v=/);
   const cfg = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(page.body)[1]);
   assert.equal(cfg.dotRelay, true);
