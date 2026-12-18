@@ -276,7 +276,7 @@ body {
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-panel] {
     box-sizing: border-box !important;
     position: fixed !important;
-    inset-block-start: var(--app-shell-header-height, var(--height-toolbar, 46px)) !important;
+    inset-block-start: var(--c2w-right-tabs-bottom, var(--app-shell-header-height, var(--height-toolbar, 46px))) !important;
     inset-block-end: 0 !important;
     inset-inline: 0 !important;
     z-index: 2147483500 !important;

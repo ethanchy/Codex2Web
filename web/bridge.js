@@ -994,6 +994,7 @@
   // controls on the same row, in coordinates local to this titlebar (also RTL).
   const rightTabViews = new WeakMap();
   function syncRightTabLayout(rightOpen) {
+    let bottom = 0;
     for (const header of document.querySelectorAll('[data-app-shell-titlebar]')) {
       const property = '--c2w-right-tabs-start';
       const strip = header.querySelector('[data-app-shell-tab-strip-controller="right"]');
@@ -1017,6 +1018,11 @@
       // horizontal scrolling alone on unrelated mutations.
       const tab = strip.querySelector('[role="tab"][aria-selected="true"]');
       const width = strip.clientWidth;
+      // Some narrow desktop-mode browsers keep a menu above the tab strip.
+      // The fixed viewer starts below both rows, not just the strip's height.
+      if (width && bounds.height && !header.closest('[aria-hidden="true"],[inert],[data-app-shell-active-page="false"]')) {
+        bottom = Math.max(bottom, Math.ceil(bounds.bottom));
+      }
       const last = rightTabViews.get(header);
       if (!tab || !width || (last?.tab === tab && last.width === width)) continue;
       rightTabViews.set(header, {tab, width});
@@ -1025,6 +1031,9 @@
       if (item.left < view.left) strip.scrollLeft += item.left - view.left;
       else if (item.right > view.right) strip.scrollLeft += item.right - view.right;
     }
+    const style = document.documentElement.style;
+    const value = bottom > 0 ? bottom + 'px' : '';
+    if (style.getPropertyValue('--c2w-right-tabs-bottom') !== value) style.setProperty('--c2w-right-tabs-bottom', value);
   }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;

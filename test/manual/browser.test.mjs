@@ -526,6 +526,17 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
         tab.parentNode.lastElementChild.firstElementChild.setAttribute('aria-selected','true');
       })()`);
       await until(async () => { const s = await read(); return s.hits && s.scroll > 0 && s.within; });
+      // A second menu row must not intercept clicks on the CSV viewer header.
+      await client.evaluate(`(() => {
+        const root = document.querySelector('#tab-layout-probe');
+        root.querySelector('header').style.top = '36px';
+        root.querySelector('aside').innerHTML = '<button style="position:absolute;top:8px;left:180px;height:28px">Read table</button>';
+      })()`);
+      await until(() => client.evaluate(`(() => {
+        const button = document.querySelector('#tab-layout-probe aside button');
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 82 && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })()`));
     } finally {
       await client.evaluate("document.querySelector('#tab-layout-probe').remove()");
     }
