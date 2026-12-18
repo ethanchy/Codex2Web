@@ -35,7 +35,8 @@ function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = f
   const routeSource = '{tSEg:(function(e,t,n){return "RouteScope"})}';
   const route = chunk(12, routeSource, true);
   if (ambiguous) chunk(15, routeSource, true);
-  const init = chunk(13, '{initializeApp:".startup-loader /local/:conversationId",run(){n.e(' + (offset + 11) + ')}}', true);
+  const pdfPanel = chunk(16, '{PdfPreviewPanel:async function(o){/*artifact-pdf-preview-panel*/let a=function(e){try{return decode(e)}catch{return null}}(o);if(null==a)return void h("error");let c=ea.pdfWorkerSrc;(r=new Worker(c,{type:"module"})).addEventListener("error",u),l=t.PDFWorker.create({port:r}),(n=t.getDocument({data:a,worker:l})).onPassword=prompt}}');
+  const init = chunk(13, '{initializeApp:".startup-loader /local/:conversationId",run(){n.e(' + (offset + 11) + ');n.e(' + (offset + 16) + ')}}', true);
   chunk(31, split ? '{zTux:(function(t,e,n){return {sideChatTabType:1}})}' : '{zTux(t,e,n){return {sideChatTabType:1}}}');
   chunk(32, '{tjIF(t,e,n){return {LocalConversationSideChatTab:1}}}');
   chunk(33, `{async go(){let[{openLocalConversationSideChat:v},{LocalConversationSideChatTab:T}]=await Promise.all([Promise.all([a.e(${offset+31})]).then(()=>a("zTux")),a.e(${offset+32}).then(()=>a("tjIF"))])}}`);
@@ -46,7 +47,7 @@ function fixture(offset, { ambiguous = false, brokenTheme = false, brokenDot = f
   data['webview/index.html'] = Buffer.from(`<html><head><meta name="codex-primary-runtime-preload" content="/${main}"></head><body><script type="module" src="/${loader}"></script></body></html>`);
   let reads = 0;
   const archive = { entry(name) { return data[name] && { size: data[name].length }; }, read(name) { reads++; return data[name]; } };
-  return { data, main, tree, init, route, style, archive, reads: () => reads };
+  return { data, main, tree, pdfPanel, init, route, style, archive, reads: () => reads };
 }
 
 test('unseen repacks resolve independent adapters by manifest and structure, once per archive', () => {
@@ -57,6 +58,7 @@ test('unseen repacks resolve independent adapters by manifest and structure, onc
     assert.equal(p.dot, f.main);
     assert.equal(p.theme, f.main);
     assert.equal(p.tree, f.tree);
+    assert.equal(p.pdfPanel, f.pdfPanel);
     assert.deepEqual(p.sideChunks, [offset + 10, offset + 12]);
     assert.deepEqual(p.tabChunks, [offset + 31, offset + 32]);
     assert.deepEqual(p.preloads, [f.main, f.style, f.route, f.init]);

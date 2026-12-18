@@ -15,6 +15,8 @@ import { networkAccess } from './network.mjs';
 import { ResourceCache, contentEncoding, pack, sendResource } from './assets.mjs';
 import { upgradeSocket } from './websocket.mjs';
 import { DeliveryHistory } from './delivery-history.mjs';
+import { DocumentTransfers } from './document-transfer.mjs';
+import { adaptPdfPanel, pdfVariant } from './pdf-range.mjs';
 import { StorageInventory } from './storage.mjs';
 import { extractStartupIcon } from './icon.mjs';
 import { pwaIcon } from './pwa-icon.mjs';
@@ -84,6 +86,7 @@ export async function startGateway(options = {}) {
   const clients = new Map();
   const dotRelays = new DotSocketRelays(bridge);
   const history = new DeliveryHistory();
+  const documents = new DocumentTransfers();
   const clientResumeMs = options.clientResumeMs ?? 10 * 60 * 1000;
   if (!Number.isSafeInteger(clientResumeMs) || clientResumeMs < 10) throw new Error('Invalid client resume window');
   const sideChatStates = new Map();
@@ -145,7 +148,9 @@ export async function startGateway(options = {}) {
   function push(client, message) {
     if (!client.everConnected || !clients.has(client.id)) return;
     if (!hasLiveSession(client)) { dispose(client.id); return; }
-    deliver(client, history.append(client.history, message));
+    // Detach before both serialization and replay accounting. A large file
+    // must not evict ordinary chat deliveries from the reconnect window.
+    deliver(client, history.append(client.history, documents.detach(client, message)));
   }
   function attach(client, url) {
     const resumed = client.everConnected;
@@ -197,6 +202,7 @@ export async function startGateway(options = {}) {
   function dispose(id) {
     const client = clients.get(id); if (!client) return;
     dotRelays.closeClient(id);
+    documents.clear(client);
     history.clear(client.history);
     clearTimeout(client.timer); const response = client.response; client.response = null; response?.end();
     client.stream?.destroy();
@@ -237,6 +243,8 @@ export async function startGateway(options = {}) {
     if (body.operation === 'connect-manager' && (body.hostId === undefined || body.generation === undefined)) throw new Error('Invalid manager connection');
     if (workerOperation && (typeof body.workerId !== 'string' || !body.workerId.length || body.workerId.length > 128 || /[\x00-\x1f\x7f]/.test(body.workerId))) throw new Error('Invalid worker');
     if (body.operation === 'send-batch' && (!Array.isArray(body.data) || !body.data.length || body.data.length > 64)) throw new Error('Invalid message batch');
+    if (body.operation === 'send-batch' && Array.isArray(body.csvReads) && body.csvReads.length <= body.data.length)
+      documents.expectCsv(client, body.portId, body.csvReads);
     client.pending++; client.pendingBytes += bytes; client.metrics.requests++;
     const received = performance.now();
     const run = async (command = entry) => {
@@ -299,7 +307,7 @@ export async function startGateway(options = {}) {
     if (message.clientId) { const client = clients.get(message.clientId); if (client) push(client, message); }
     else for (const client of clients.values()) push(client, message);
   });
-  bridge.on('reset', () => { dotRelays.reset(); sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
+  bridge.on('reset', () => { documents.clear(); dotRelays.reset(); sideChatStates.clear(); for (const client of clients.values()) push(client, { type: 'reset', reason: 'App connection changed' }); });
 
   let connecting;
   async function connect() {
@@ -413,7 +421,7 @@ export async function startGateway(options = {}) {
         const value = await assets.get(`${app.fingerprint}:pwa-icon:${size}`, () => pwaIcon(reader, size));
         return sendResource(req, res, value, mime['.png'], 'public, max-age=86400');
       }
-      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js'].includes(url.pathname)) {
+      if (['/dashboard.js', '/dashboard.css', '/theme.js', '/i18n.js', '/touch-focus.js', '/mobile-composer.js', '/side-chat-sync.js', '/bridge.js', '/mobile.css', '/dot-socket.js', '/document-transfer.js', '/workbook.js'].includes(url.pathname)) {
         const file = path.join(PROJECT_ROOT, 'web', path.basename(url.pathname));
         const value = await assets.get(`gateway:${version}:${url.pathname}`, () => fs.promises.readFile(file), contentEncoding(req.headers['accept-encoding']));
         return sendResource(req, res, value, mime[path.extname(file)], url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache');
@@ -430,6 +438,14 @@ export async function startGateway(options = {}) {
         res.writeHead(302, { Location: '/' }); return res.end();
       }
       if (!session) return json(res, { error: '请先连接本设备' }, 401);
+      if (url.pathname === '/api/document-transfer') {
+        if (req.method !== 'GET' || url.search || req.headers['x-c2w-csrf'] !== session.csrf)
+          return json(res, { error: '预览请求无效。' }, 403);
+        const client = clients.get(req.headers['x-c2w-client']);
+        if (!client || client.sessionId !== session.id || client.external !== external)
+          return json(res, { error: '预览连接已失效。' }, 403);
+        return documents.serve(req, res, client);
+      }
       if (req.method !== 'GET' && req.headers['x-c2w-csrf'] !== session.csrf) return json(res, { error: '访问授权已失效，请刷新页面。' }, 403);
       // An installed PWA's initial navigation may omit a Strict cookie. The
       // same-origin probe can also recover a new session from an opted-in
@@ -449,13 +465,15 @@ export async function startGateway(options = {}) {
         if (!archive.entry(entry)) return json(res, { error: '资源不存在' }, 404);
         const encoding = contentEncoding(req.headers['accept-encoding'], compressibleAsset.test(relative));
         const treeVariant = url.searchParams.get('c2w') === fileTreeVariant && relative === profile.tree;
+        const pdf = url.searchParams.get('c2w') === pdfVariant && relative === profile.pdfPanel;
         const dotVariant = url.searchParams.get('c2w') === dotSocketVariant && relative === profile.dot;
         // On 26.1209 the theme hook and Dot provider share the same bundle.
         // Keep a single module identity in both the import map and preloads.
         const themed = (dotVariant || url.searchParams.get('c2w') === themeVariant) && relative === profile.theme;
-        const key = `${app.fingerprint}:${entry}` + (treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : themed ? ':' + themeVariant : '');
+        const key = `${app.fingerprint}:${entry}` + (pdf ? ':' + pdfVariant : treeVariant ? ':' + fileTreeVariant : dotVariant ? ':' + dotSocketVariant : themed ? ':' + themeVariant : '');
         const value = await assets.get(key, async () => {
           const bytes = await archive.readAsync(entry);
+          if (pdf) return adaptPdfPanel(bytes);
           if (treeVariant) return renderTreeWhileGitLoads(bytes, relative);
           const source = themed ? useBrowserTheme(bytes) : bytes;
           return dotVariant ? relayDotSocketAsset(source) : source;
@@ -658,7 +676,9 @@ export async function startGateway(options = {}) {
           const snapshot = await bridge.request('bootstrap', route ? [recent.conversationId] : []);
           if (pageProfile !== profile) { dispose(id); return json(res, { error: 'App 资源已更新，请重新打开工作区。' }, 409); }
           const bootstrapMs = measureStartup ? performance.now() - client.createdAt : 0;
+          const pdfPanel = relative === 'index.html' && profile.pdfPanel;
           const config = JSON.stringify({ clientId: id, csrf: session.csrf, snapshot, appVersion: app.version, recentConversation: recent,
+            documentModule: '/document-transfer.js?v=' + version, workbookModule: '/workbook.js?v=' + version, pdfRanges: Boolean(pdfPanel),
             ...(profile.batchUntilComposer ? { startupBatchUntilComposer: true } : {}),
             ...(profile.sideChunks ? { sideChatCoreChunks: profile.sideChunks } : {}),
             ...(profile.tabChunks ? { sideChatTabChunks: profile.tabChunks } : {}),
@@ -676,6 +696,9 @@ export async function startGateway(options = {}) {
           const imports = { ...(treeChunk ? fileTreeImports(base, treeChunk) : {}),
             ...(themeChunk && themeChunk !== dotChunk ? workspaceThemeImports(base, themeChunk) : {}),
             ...(dotRelay ? dotSocketImports(base, dotChunk) : {}) };
+          if (pdfPanel) for (const prefix of ['/', '/codex/', base]) {
+            imports[prefix + pdfPanel] = '/' + pdfPanel + '?c2w=' + pdfVariant;
+          }
           // The Desktop loader also creates a modulepreload link from this
           // meta tag after load. A link does not consult the import map.
           if (themeChunk || dotChunk) {
@@ -757,6 +780,7 @@ export async function startGateway(options = {}) {
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, false));
   proxyServer.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head, true));
   const heartbeat = setInterval(() => {
+    documents.sweep();
     disconnectInvalidSessions();
     for (const client of clients.values()) if (client.response && !client.response.destroyed) (client.stream || client.response).write(': heartbeat\n\n');
   }, 15000);

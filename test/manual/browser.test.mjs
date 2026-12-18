@@ -10,6 +10,7 @@ import { Auth } from '../../src/auth.mjs';
 import { DesktopBridge } from '../../src/desktop-bridge.mjs';
 import { CdpClient } from '../../src/cdp.mjs';
 import { writeAsar } from '../helpers/asar-fixture.mjs';
+import { workbookFixture } from '../helpers/workbook-fixture.mjs';
 import { startGateway } from '../../src/server.mjs';
 import { PROJECT_ROOT } from '../../src/paths.mjs';
 import { AsarReader } from '../../src/asar.mjs';
@@ -332,6 +333,78 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
   await until(() => client.evaluate('typeof window.probePort === "function"'));
   assert.equal(await client.evaluate('document.querySelector("#codex2web-home")'), null);
   assert.equal(await client.evaluate('window.rootAssetLoaded'), true);
+  await t.test('read-only workbook uses only cell text, supports paging and leaves native preview alone', async () => {
+    await client.evaluate(`(() => {
+      const panel = document.createElement('aside');
+      panel.id = 'workbook-fixture'; panel.dataset.appShellFocusArea = 'right-panel';
+      panel.style.cssText = 'position:fixed;top:0;right:0;width:350px;height:400px';
+      panel.innerHTML = '<div data-app-shell-tab-panel-controller="right" data-tab-id="file:D:/test.xlsx"><button data-viewer-action-menu-trigger>Menu</button></div>';
+      document.body.append(panel);
+      // This fixture's App Host echoes the two messages in order.
+      const { port1, port2 } = new MessageChannel();
+      window.postMessage({ type: 'connect-app-host', port: port1 }, location.origin, [port1]);
+      port2.postMessage(['push', ['pipeline', -1, ['readBinary'], [{ hostId: 'local', maxBytes: 41943040, path: 'D:/test.xlsx' }]]]);
+      port2.postMessage(['resolve', 1, { contentsBase64: '${workbookFixture().toString('base64')}' }]);
+      window.fixtureWorkbookPort = port2;
+    })()`);
+    await until(() => client.evaluate('!!document.querySelector("#workbook-fixture .codex2web-workbook-open")'));
+    await client.evaluate('document.querySelector("#workbook-fixture .codex2web-workbook-open").click()');
+    await until(() => client.evaluate('!!document.querySelector(".codex2web-workbook td")'));
+    const view = await client.evaluate(`(async () => {
+      const d = document.querySelector('.codex2web-workbook'), select = d.querySelector('select');
+      const facts = () => Array.from(d.querySelectorAll('td'), cell => cell.textContent).filter(Boolean);
+      const first = facts(), sheets = Array.from(select.options, s => s.text);
+      const injected = !!d.querySelector('img');
+      select.selectedIndex = 1; await select.onchange();
+      const size = d.querySelectorAll('tbody tr').length;
+      d.querySelector('input').value = '2'; d.querySelector('input').onchange();
+      const end = facts().at(-1);
+      d.close();
+      document.getElementById('workbook-fixture').remove();
+      window.fixtureWorkbookPort.close();
+      return { first, sheets, injected, size, end };
+    })()`);
+    assert.deepEqual(view, { first: ['Text only', '3', '<img src=x>'], sheets: ['First', 'Second'], injected: false, size: 80, end: '89' });
+  });
+  await t.test('CSV text-editor reads bind by full path and keep multiline cells as inert text', async () => {
+    const sample = 'name,value,empty,formula\r\n"测试,表","一\n二",,=1+2\r\n' + '0001,unchanged,,text\n'.repeat(54000);
+    await client.evaluate(`(() => {
+      const panel = document.createElement('aside');
+      panel.id = 'csv-fixture'; panel.dataset.appShellFocusArea = 'right-panel';
+      panel.style.cssText = 'position:fixed;top:0;right:0;width:350px;height:400px';
+      panel.innerHTML = '<div data-app-shell-tab-panel-controller="right" data-tab-id="text-editor:local:/D:/other/test.CSV">Other</div>' +
+        '<div data-app-shell-tab-panel-controller="right" data-tab-id="text-editor:local:/D:/project/test.CSV"><button data-find-in-files>Find</button></div>';
+      document.body.append(panel);
+      const { port1, port2 } = new MessageChannel();
+      window.postMessage({ type: 'connect-app-host', port: port1 }, location.origin, [port1]);
+      const text = 'name,value,empty,formula\\r\\n"测试,表","一\\n二",,=1+2\\r\\n' + '0001,unchanged,,text\\n'.repeat(54000);
+      const bytes = new TextEncoder().encode(text);
+      window.csvEcho = false;
+      port2.onmessage = ({ data }) => {
+        if (data[0] === 'resolve') window.csvEcho = data[2].etag === 'v1' &&
+          data[2].bytes[1] instanceof Uint8Array && new TextDecoder().decode(data[2].bytes[1]) === text;
+      };
+      port2.postMessage(['push', ['pipeline', -10, [], [{ maxBytes: 41943040, path: '/D:/project/test.CSV' }]]]);
+      port2.postMessage(['resolve', 1, { bytes: ['bytes', bytes], etag: 'v1' }]);
+      window.fixtureCsvPort = port2;
+    })()`);
+    try {
+      await until(() => client.evaluate('window.csvEcho && !!document.querySelector("#csv-fixture .codex2web-workbook-open")'));
+      assert.equal(await client.evaluate('window.__C2W_METRICS__.documents.bytes'), Buffer.byteLength(sample));
+      assert.equal(await client.evaluate('document.querySelectorAll("#csv-fixture > div:first-child .codex2web-workbook-open").length'), 0);
+      await client.evaluate('document.querySelector("#csv-fixture .codex2web-workbook-open").click()');
+      await until(() => client.evaluate('!!document.querySelector(".codex2web-workbook td")'));
+      const values = await client.evaluate(`(() => {
+        const d = document.querySelector('.codex2web-workbook');
+        const row = Array.from(d.querySelectorAll('tbody tr:nth-child(2) td'), e => e.textContent);
+        const last = d.querySelector('input'); last.value = last.max; last.onchange();
+        const n = d.querySelector('tbody tr:last-child th').textContent;
+        d.close();
+        return { row, n };
+      })()`);
+      assert.deepEqual(values, { row: ['测试,表', '一\n二', '', '=1+2'], n: '54002' });
+    } finally { await client.evaluate('document.getElementById("csv-fixture").remove();window.fixtureCsvPort.close()'); }
+  });
   await t.test('authenticated PDF worker starts as a module in a real browser', async () => {
     assert.equal(await client.evaluate(`new Promise((resolve, reject) => {
       const worker = new Worker('/assets/pdf.worker.min.abcdef0123.mjs', { type: 'module' });
@@ -453,6 +526,17 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
         tab.parentNode.lastElementChild.firstElementChild.setAttribute('aria-selected','true');
       })()`);
       await until(async () => { const s = await read(); return s.hits && s.scroll > 0 && s.within; });
+      // A second menu row must not intercept clicks on the CSV viewer header.
+      await client.evaluate(`(() => {
+        const root = document.querySelector('#tab-layout-probe');
+        root.querySelector('header').style.top = '36px';
+        root.querySelector('aside').innerHTML = '<button style="position:absolute;top:8px;left:180px;height:28px">Read table</button>';
+      })()`);
+      await until(() => client.evaluate(`(() => {
+        const button = document.querySelector('#tab-layout-probe aside button');
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 82 && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })()`));
     } finally {
       await client.evaluate("document.querySelector('#tab-layout-probe').remove()");
     }
@@ -474,6 +558,9 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
       for (const [name, panel, pressed] of [
         ['notes.txt', 'text-preview', 'true'], ['test.docx', 'docx-preview-panel', 'false'],
         ['test.PDF', 'artifact-pdf-preview-panel', 'false'],
+        ['test.xlsx', 'popcorn-electron-workbook-panel', 'false'],
+        ['test.CSV', 'popcorn-electron-workbook-panel', 'false'],
+        ['test.pptx', 'popcorn-electron-presentation-panel', 'false'],
       ]) {
         await client.evaluate(`(() => {
           const row = document.querySelector('#fixture-document file-tree-container').shadowRoot.firstElementChild;

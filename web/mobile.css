@@ -276,7 +276,7 @@ body {
   html[data-c2w-mobile-right-panel-open] [data-c2w-mobile-thread-right-panel] {
     box-sizing: border-box !important;
     position: fixed !important;
-    inset-block-start: var(--app-shell-header-height, var(--height-toolbar, 46px)) !important;
+    inset-block-start: var(--c2w-right-tabs-bottom, var(--app-shell-header-height, var(--height-toolbar, 46px))) !important;
     inset-block-end: 0 !important;
     inset-inline: 0 !important;
     z-index: 2147483500 !important;
@@ -416,6 +416,50 @@ body {
   stroke-width: 1.8;
   stroke-linecap: round;
 }
+
+.codex2web-workbook-open {
+  cursor: pointer; white-space: nowrap; flex: none; font-size: 12px;
+  padding: 3px 7px; border: 1px solid #8887; border-radius: 7px;
+  background: Canvas; color: CanvasText; line-height: 20px;
+}
+.codex2web-workbook-open:hover { border-color: #158764; }
+.codex2web-workbook-open.is-standalone {
+  position: absolute; inset-block-end: 12px; inset-inline-start: 12px; z-index: 4;
+}
+dialog.codex2web-workbook {
+  color-scheme: light dark; color: CanvasText; background: Canvas;
+  box-sizing: border-box; width: min(96vw, 1500px); height: 92dvh;
+  max-width: 100vw; max-height: 100dvh; margin: auto; padding: 12px;
+  border: 1px solid #8886; border-radius: 14px;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.codex2web-workbook[open] { display: flex; flex-direction: column; gap: 9px; }
+.codex2web-workbook::backdrop { background: #0007; }
+.codex2web-workbook > div:nth-child(-n+2) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.codex2web-workbook strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codex2web-workbook :is(button,select,input) {
+  border-radius: 8px; padding: 5px 8px; color: CanvasText; background: Canvas;
+  border: 1px solid #8887; font: inherit;
+}
+.codex2web-workbook :is(button,select) { cursor: pointer; }
+.codex2web-workbook button:disabled { opacity: .45; cursor: default; }
+.codex2web-workbook select { max-width: min(230px, 42vw); }
+.codex2web-workbook input { width: 5em; }
+.codex2web-workbook small { opacity: .8; }
+.codex2web-workbook > div:nth-child(3) {
+  flex: 1; overflow: auto; min-height: 0; overscroll-behavior: contain;
+  border: 1px solid #8885; border-radius: 6px; touch-action: pan-x pan-y;
+}
+.codex2web-workbook table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
+.codex2web-workbook :is(td,th) {
+  border: solid #8884; border-width: 0 1px 1px 0; padding: 5px 10px;
+  min-width: 4em; max-width: 32em; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: Canvas; color: CanvasText; font-variant-numeric: tabular-nums;
+}
+.codex2web-workbook th { position: sticky; background: color-mix(in srgb, Canvas, #789 18%); }
+.codex2web-workbook thead th { top: 0; z-index: 2; }
+.codex2web-workbook tr > th:first-child { left: 0; z-index: 1; }
+.codex2web-workbook thead tr > th:first-child { z-index: 3; }
 
 @media (prefers-color-scheme: dark) {
   #codex2web-attachment-menu {

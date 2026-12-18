@@ -530,6 +530,61 @@ test('external proxy listener authenticates HTTP and WebSocket clients without g
   await until(() => dotRequests.some(item => item.operation === 'closeDotSocket'));
 
   const oldBookmark = await request('/codex/?c2w-dot-diagnostics=1', { headers: { Cookie: cookie } });
+  // A single 13 MiB file used to overflow the 16 MiB WebSocket limit before compression.
+  const file = Buffer.alloc(13 * 1024 * 1024, 65);
+  file.write('%PDF-1.7');
+  bridge.emit('event', { type: 'port', clientId: cfg.clientId, portId: 'preview-fixture', ports: [],
+    data: ['resolve', 101, { mimeType: 'application/pdf', contentsBase64: file.toString('base64') }] });
+  const notice = await until(() => peer.messages.find(m => m.documentTransfer));
+  assert.equal(notice.documentTransfer.size, file.length);
+  assert.equal(notice.data[2].contentsBase64, null);
+  assert.ok(JSON.stringify(notice).length < 512);
+  peer.send({ type: 'probe' });
+  await until(() => peer.messages.some(m => m.type === 'probe-ok'));
+  const sibling = JSON.parse(/window\.__C2W_CONFIG__=(.*?);<\/script>/.exec(oldBookmark.body)[1]);
+  const getFile = (extra = {}, suffix = '') => request('/api/document-transfer' + suffix, { headers: {
+    Cookie: cookie, Origin: proxyOrigin, 'X-C2W-Client': cfg.clientId, 'X-C2W-CSRF': cfg.csrf,
+    'X-C2W-Document': notice.documentTransfer.ticket, Range: 'bytes=0-7', ...extra,
+  } });
+  const fragment = await getFile();
+  assert.equal(fragment.status, 206);
+  assert.equal(fragment.body, '%PDF-1.7');
+  assert.equal(fragment.headers['content-range'], 'bytes 0-7/' + file.length);
+  const firstBlock = await request('/api/document-transfer', { headers: { Cookie: cookie, Origin: proxyOrigin,
+    'X-C2W-Client': cfg.clientId, 'X-C2W-CSRF': cfg.csrf, 'X-C2W-Document': notice.documentTransfer.ticket,
+    'X-C2W-Block': 'bytes=0-7' } });
+  assert.equal(firstBlock.status, 200);
+  assert.equal(firstBlock.headers['x-c2w-block'], 'bytes 0-7/' + file.length);
+  assert.equal(firstBlock.body, fragment.body);
+  assert.equal((await getFile({ 'X-C2W-Block': 'bytes=1-4' })).status, 400);
+  assert.match(fragment.headers['cache-control'], /no-store/);
+  assert.equal((await getFile({ Range: 'bytes=99999999-' })).status, 416);
+  assert.equal((await getFile({ Cookie: '' })).status, 401);
+  assert.equal((await getFile({ Origin: 'https://other.example' })).status, 403);
+  assert.equal((await getFile({ 'X-C2W-CSRF': 'wrong' })).status, 403);
+  assert.equal((await getFile({ 'X-C2W-Client': sibling.clientId })).status, 404);
+  assert.equal((await getFile({ 'X-C2W-Document': 'missing' })).status, 404);
+  assert.equal((await getFile({}, '?path=not-a-route')).status, 403);
+  for (const [format, suffix, mib] of [['xlsx', 'spreadsheetml.sheet', 6], ['pptx', 'presentationml.presentation', 27]]) {
+    const office = Buffer.alloc(mib * 1024 * 1024, 65);
+    office.write('PK\x03\x04');
+    const mimeType = 'application/vnd.openxmlformats-officedocument.' + suffix;
+    bridge.emit('event', { type: 'port', clientId: cfg.clientId, portId: 'preview-fixture', ports: [],
+      data: ['resolve', 110 + mib, { mimeType, contentsBase64: office.toString('base64') }] });
+    const msg = await until(() => peer.messages.find(m => m.documentTransfer?.format === format));
+    assert.ok(JSON.stringify(msg).length < 512);
+    assert.equal(msg.data[2].contentsBase64, null);
+    const download = await request('/api/document-transfer', { headers: { Cookie: cookie, Origin: proxyOrigin,
+      'X-C2W-Client': cfg.clientId, 'X-C2W-CSRF': cfg.csrf, 'X-C2W-Document': msg.documentTransfer.ticket } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers['cache-control'], /no-store/);
+    assert.ok(Buffer.from(download.body).equals(office));
+  }
+  peer.send({ type: 'probe' });
+  await until(() => peer.messages.filter(m => m.type === 'probe-ok').length === 2);
+  assert.equal((await request('/api/client-close', { method: 'POST', headers: { Cookie: cookie, Origin: proxyOrigin,
+    'X-C2W-CSRF': cfg.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: cfg.clientId }) })).status, 200);
+  assert.equal((await getFile()).status, 403);
   assert.match(oldBookmark.body, /"dotRelay":true/);
   assert.doesNotMatch(oldBookmark.body, /dotDiagnostics|dot-diagnostics\.js/);
   assert.equal((await request('/dot-diagnostics.js', { headers: { Cookie: cookie } })).status, 404);

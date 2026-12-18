@@ -487,8 +487,53 @@
     if (xhr.status !== 200) throw new Error(result.error || `接口 ${method} 尚未就绪`);
     return decoder(result.result);
   }
+  let documentReader;
+  function observePreviewRequest(entry, data) {
+    // App Host assigns increasing import ids per port, starting at 1.
+    // Only opt the local artifact PDF reader into ranges. Track table reads
+    // so the optional text view can reuse the exact same, authorized bytes.
+    if (!Array.isArray(data)) return;
+    const [op, call] = data;
+    if (op !== 'push' && op !== 'stream' && op !== 'pipe') return;
+    const id = ++entry.importId;
+    if (op !== 'push' || call?.[0] !== 'pipeline' || !Array.isArray(call[2])) return;
+    const params = call[3]?.[0];
+    if (params?.maxBytes !== 40 * 1024 * 1024 || typeof params.path !== 'string') return;
+    const binary = call[2][0] === 'readBinary' && params.hostId === 'local';
+    // CSV uses the text-editor tab and usually readLocalWorkspaceFileBytes
+    // (a direct callable with an empty method list), not the XLSX reader.
+    const csv = cfg.workbookModule && /\.csv$/i.test(params.path) && (binary ||
+      (!call[2].length && params.hostId == null) ||
+      (call[2][0] === 'read' && params.hostId === 'local' && params.representation === 'blob'));
+    const pdf = binary && cfg.pdfRanges && /\.pdf$/i.test(params.path);
+    if (!pdf && !csv && !(binary && cfg.workbookModule && /\.xlsx$/i.test(params.path))) return;
+    const pending = entry.previewReads ??= new Map();
+    if (pending.size >= 32) pending.delete(pending.keys().next().value);
+    pending.set(id, pdf ? { pdf: true } : { workbook: params.path });
+    if (csv) return id;
+  }
+  async function receiveDocument(entry, message, preview) {
+    const data = decoder(message.data);
+    try {
+      documentReader ??= import(cfg.documentModule).then(module => module.createDocumentReader(cfg, metrics));
+      const read = await documentReader;
+      const ref = message.documentTransfer;
+      const payload = await read(ref, preview?.pdf);
+      if (ref.field === 'bytes') data[2].bytes = ['bytes', payload];
+      else if (ref.field === 'blob') data[2].blob = payload;
+      else data[2].contentsBase64 = payload;
+      if (ports.get(message.portId) === entry) {
+        entry.port.postMessage(data);
+        if (preview?.workbook) rememberWorkbook(preview.workbook, data[2]);
+      }
+    } catch (error) {
+      if (ports.get(message.portId) === entry) {
+        entry.port.postMessage(['reject', data[1], ['error', 'Error', error.message || '文档读取失败']]);
+      }
+    }
+  }
   function relay(port, id, nativeReady = Promise.resolve(), priority = false) {
-    const entry = { port, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
+    const entry = { port, importId: 0, queue: Promise.resolve(), batch: [], bytes: 0, flushing: false, timer: null };
     ports.set(id, entry);
     const failed = error => {
       if (!ports.has(id)) return;
@@ -505,11 +550,16 @@
         if (metrics.transport !== 'websocket') await nativeReady;
         const startupBatch = !priority && metrics.transport === 'websocket' && workspaceStarting();
         while (entry.batch.length && !pageClosed && ports.has(id)) {
-          const values = [];
+          const values = [], csvReads = [];
           let bytes = 0;
-          do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
+          do {
+            const value = entry.batch.shift();
+            if (value.csvId) csvReads.push(value.csvId);
+            values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes;
+          }
           while (entry.batch.length && values.length < maxPortBatchCount && bytes < targetPortBatchBytes);
-          const result = request({ operation: 'send-batch', portId: id, data: values, ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
+          const result = request({ operation: 'send-batch', portId: id, data: values,
+            ...(csvReads.length ? { csvReads } : {}), ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
           if (metrics.transport === 'websocket') void result.catch(failed);
           else await result;
         }
@@ -517,6 +567,7 @@
       finally { entry.flushing = false; }
     }
     port.addEventListener('message', event => {
+      const csvId = observePreviewRequest(entry, event.data);
       const data = encoder(event.data);
       // Wait for the transport, not each remote acknowledgement. The connect
       // request is enqueued before these sends; the gateway orders native ports.
@@ -527,7 +578,7 @@
         const bytes = new Blob([JSON.stringify(data)]).size;
         entry.bytes += bytes;
         if (entry.bytes > maxBytes || entry.batch.length >= maxQueue) throw new Error('消息积压，请检查网络后重新连接。');
-        entry.batch.push({ data, bytes });
+        entry.batch.push({ data, bytes, csvId });
         if (!entry.flushing && !entry.timer) {
           let delay = 4;
           if (metrics.transport === 'websocket') {
@@ -568,7 +619,21 @@
       return;
     }
     const transferred = (message.ports || []).map(id => { const { port1, port2 } = new MessageChannel(); relay(port2, id); return port1; });
-    if (message.type === 'port') { ports.get(message.portId)?.port.postMessage(decoder(message.data), transferred); return; }
+    if (message.type === 'port') {
+      const entry = ports.get(message.portId);
+      if (!entry) return;
+      const rpc = message.data;
+      const preview = rpc?.[0] === 'resolve' && entry.previewReads?.get(rpc[1]);
+      if (rpc?.[0] === 'resolve' || rpc?.[0] === 'reject') entry.previewReads?.delete(rpc[1]);
+      // RPC resolutions carry their own ids. Never stall the chat stream on a file fetch.
+      if (message.documentTransfer) void receiveDocument(entry, message, preview);
+      else {
+        const decoded = decoder(rpc);
+        entry.port.postMessage(decoded, transferred);
+        if (preview?.workbook) rememberWorkbook(preview.workbook, decoded[2]);
+      }
+      return;
+    }
     if (message.type === 'port-close' || message.type === 'port-error') { ports.get(message.portId)?.port.close(); ports.delete(message.portId); return; }
     if (message.type !== 'event') return;
     const args = decoder(message.args);
@@ -770,8 +835,76 @@
   }
 
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
+  let workbookTabs;
+  function rememberWorkbook(path, result) {
+    const raw = result?.bytes?.[0] === 'bytes' ? result.bytes[1] : null;
+    const encoded = raw ?? result?.contentsBase64 ?? result?.blob;
+    if (result?.tooLarge || !(encoded instanceof Uint8Array || typeof encoded === 'string')) return;
+    workbookTabs ??= new WeakMap();
+    const normalized = path.replaceAll('\\', '/').replace(/^\/(?=[a-z]:\/)/i, '');
+    const name = normalized.split('/').pop();
+    const key = value => /^[a-z]:\//i.test(normalized) ? value.toLowerCase() : value;
+    const bind = () => {
+      for (const tab of document.querySelectorAll('[data-app-shell-tab-panel-controller="right"][data-tab-id]')) {
+        const id = tab.dataset.tabId;
+        let decoded = id;
+        try { decoded = decodeURIComponent(id); } catch {}
+        // Do not bind by basename: two open tabs can have identical names.
+        if (![id, decoded].some(value => key(value.replaceAll('\\', '/').replace(/:\/(?=[a-z]:\/)/i, ':')).endsWith(':' + key(normalized)))) continue;
+        workbookTabs.set(tab, { id, name, encoded });
+        scheduleMobileSidebarSync();
+        return true;
+      }
+      return false;
+    };
+    if (!bind()) setTimeout(bind, 800);
+  }
+  function syncWorkbookButton(panel) {
+    if (!workbookTabs || !panel) return;
+    for (const tab of panel.querySelectorAll('[data-app-shell-tab-panel-controller="right"]')) {
+      const file = workbookTabs.get(tab);
+      if (!file) continue;
+      let button = tab.querySelector('.codex2web-workbook-open');
+      if (tab.dataset.tabId !== file.id) {
+        button?.remove(); workbookTabs.delete(tab); continue;
+      }
+      if (!tab.getBoundingClientRect().width) continue;
+      const anchor = tab.querySelector('button[data-viewer-action-menu-trigger],button[data-viewer-header-overflow-trigger],button[data-find-in-files]');
+      if (button) {
+        if (anchor && button.classList.contains('is-standalone')) {
+          button.classList.remove('is-standalone');
+          anchor.before(button);
+        }
+        continue;
+      }
+      button = document.createElement('button');
+      button.type = 'button'; button.className = 'codex2web-workbook-open';
+      button.textContent = '只读表格'; button.title = '不加载填色和公式的轻量预览';
+      button.onclick = async event => {
+        event.preventDefault(); event.stopPropagation();
+        button.disabled = true;
+        try {
+          const { showWorkbook } = await import(cfg.workbookModule);
+          const current = workbookTabs.get(tab);
+          if (current && tab.isConnected && current.id === tab.dataset.tabId) await showWorkbook(current.name, current.encoded);
+        } catch (error) { showNotice(error.message, true); }
+        finally { button.disabled = false; }
+      };
+      if (anchor) anchor.before(button);
+      else {
+        // The native error view may not mount a viewer toolbar at all.
+        button.classList.add('is-standalone');
+        tab.append(button);
+      }
+    }
+  }
   let mobileSidebarTimer, mobileSidebarSettleTimer, mobileLeftCloseButton;
   let pendingDocumentPreview = null;
+  const previewPanels = new Map([
+    ['pdf', 'artifact-pdf-preview-panel'], ['docx', 'docx-preview-panel'],
+    ['pptx', 'popcorn-electron-presentation-panel'], ['xlsx', 'popcorn-electron-workbook-panel'],
+    ['csv', 'popcorn-electron-workbook-panel'],
+  ]);
   // A 390px phone can otherwise have just 156px left for a full page.
   // Follow only a direct file selection, not a restored tab or a folder click.
   document.addEventListener('click', event => {
@@ -781,9 +914,9 @@
     const row = event.composedPath().find(node => node.matches?.('[role="treeitem"][data-item-type="file"]'));
     const ext = row?.dataset.itemPath?.split('.').pop().toLowerCase();
     const panel = event.target.closest('aside[data-app-shell-focus-area="right-panel"]');
-    if (!panel || (ext !== 'docx' && ext !== 'pdf')) return;
+    if (!panel || !previewPanels.has(ext)) return;
     pendingDocumentPreview = { panel, expires: performance.now() + 10000,
-      selector: ext === 'pdf' ? '[data-testid="artifact-pdf-preview-panel"]' : '[data-testid="docx-preview-panel"]' };
+      selector: `[data-testid="${previewPanels.get(ext)}"]` };
     scheduleMobileSidebarSync();
   }, true);
   function fitMobileDocument(panel) {
@@ -861,6 +994,7 @@
   // controls on the same row, in coordinates local to this titlebar (also RTL).
   const rightTabViews = new WeakMap();
   function syncRightTabLayout(rightOpen) {
+    let bottom = 0;
     for (const header of document.querySelectorAll('[data-app-shell-titlebar]')) {
       const property = '--c2w-right-tabs-start';
       const strip = header.querySelector('[data-app-shell-tab-strip-controller="right"]');
@@ -884,6 +1018,11 @@
       // horizontal scrolling alone on unrelated mutations.
       const tab = strip.querySelector('[role="tab"][aria-selected="true"]');
       const width = strip.clientWidth;
+      // Some narrow desktop-mode browsers keep a menu above the tab strip.
+      // The fixed viewer starts below both rows, not just the strip's height.
+      if (width && bounds.height && !header.closest('[aria-hidden="true"],[inert],[data-app-shell-active-page="false"]')) {
+        bottom = Math.max(bottom, Math.ceil(bounds.bottom));
+      }
       const last = rightTabViews.get(header);
       if (!tab || !width || (last?.tab === tab && last.width === width)) continue;
       rightTabViews.set(header, {tab, width});
@@ -892,6 +1031,9 @@
       if (item.left < view.left) strip.scrollLeft += item.left - view.left;
       else if (item.right > view.right) strip.scrollLeft += item.right - view.right;
     }
+    const style = document.documentElement.style;
+    const value = bottom > 0 ? bottom + 'px' : '';
+    if (style.getPropertyValue('--c2w-right-tabs-bottom') !== value) style.setProperty('--c2w-right-tabs-bottom', value);
   }
   function syncMobileSidebar() {
     mobileSidebarTimer = null;
@@ -964,6 +1106,7 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-panel-underlay]')) element.removeAttribute('data-c2w-mobile-panel-underlay');
     if (rightOpen) threadLayout?.setAttribute('data-c2w-mobile-panel-underlay', '');
     syncMobileLeftClose(leftOpen);
+    syncWorkbookButton(threadRightPanel);
     fitMobileDocument(threadRightPanel);
   }
   function scheduleMobileSidebarSync() {
