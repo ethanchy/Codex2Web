@@ -53,6 +53,26 @@ test('large XLSX and PPTX snapshots bypass the chat queue and keep every byte in
   }
 });
 
+test('only a matching CSV read detaches the typed bytes, preserving the native etag', () => {
+  const store = new DocumentTransfers({ threshold: 8 }), client = { id: 'csv-tab' };
+  const value = Buffer.from('id,description\n0001,"A,B"');
+  const bytes = ['bytes', { __c2w: 'bytes', type: 'Uint8Array', data: value.toString('base64') }];
+  const msg = { type: 'port', portId: 'a', clientId: client.id, data: ['resolve', 12, { bytes, etag: 'v1' }] };
+  store.expectCsv(client, 'a', [12]);
+  const other = { ...msg, portId: 'b' };
+  assert.equal(store.detach(client, other), other);
+  assert.equal(store.detach({ id: 'other' }, msg), msg);
+  const reply = store.detach(client, msg);
+  assert.deepEqual(reply.data[2], { bytes: null, etag: 'v1' });
+  assert.equal(reply.documentTransfer.format, 'csv');
+  assert.equal(reply.documentTransfer.field, 'bytes');
+  assert.deepEqual(store.entries.get(reply.documentTransfer.ticket).bytes, value);
+  assert.equal(store.detach(client, msg), msg, 'a hint is consumed exactly once');
+  store.expectCsv(client, 'a', [12]);
+  store.detach(client, { ...msg, data: ['reject', 12, 'denied'] });
+  assert.equal(store.detach(client, msg), msg, 'a rejected request leaves no stale hint');
+});
+
 test('browser rebuilds exact Office bytes; PDF.js receives only explicitly requested ranges', async t => {
   const cfg = { clientId: 'test-only', csrf: 'test-csrf' }, metrics = {};
   const reader = createDocumentReader(cfg, metrics);
@@ -82,6 +102,7 @@ test('browser rebuilds exact Office bytes; PDF.js receives only explicitly reque
   for (const format of ['docx', 'pptx', 'xlsx']) {
     assert.equal(await reader({ ...ref, format }, true), file.toString('base64'));
   }
+  assert.deepEqual(Buffer.from(await reader({ ...ref, format: 'csv', field: 'bytes' }, false)), file);
   assert.equal(await reader(ref, false), file.toString('base64'));
   const key = await reader(ref, true);
   assert.equal(await globalThis.__C2W_PDF_SOURCE__('normal-base64'), null);
@@ -96,7 +117,7 @@ test('browser rebuilds exact Office bytes; PDF.js receives only explicitly reque
   };
   options.range.requestDataRange(1, 4);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(metrics.documents.bytes, file.length * 4 + 3);
+  assert.equal(metrics.documents.bytes, file.length * 5 + 3);
   assert.equal(errors, 0);
   fail = true;
   options.range.requestDataRange(1, 4);

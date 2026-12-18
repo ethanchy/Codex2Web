@@ -42,13 +42,32 @@ export class DocumentTransfers {
     for (const [id, item] of this.entries) if (!client || item.client === client) this.remove(id, item);
   }
 
+  // Local CSV replies carry bytes and an etag, but no MIME type. The
+  // request hint can select a transport only for this page's own replies.
+  expectCsv(client, portId, ids) {
+    const pending = client.csvReads ??= new Set();
+    for (const id of ids) {
+      if (!Number.isSafeInteger(id) || id < 1) continue;
+      if (pending.size >= 64) pending.delete(pending.values().next().value);
+      pending.add(portId + ':' + id);
+    }
+  }
+
   detach(client, message) {
     const data = message.data;
-    if (message.type !== 'port' || message.clientId !== client.id || message.ports?.length ||
-        !Array.isArray(data) || data.length !== 3 || data[0] !== 'resolve' || !Number.isSafeInteger(data[1])) return message;
-    const result = data[2], text = result?.contentsBase64;
+    if (message.type !== 'port' || message.clientId !== client.id || !Array.isArray(data) ||
+        (data[0] !== 'resolve' && data[0] !== 'reject') || !Number.isSafeInteger(data[1])) return message;
+    const csv = client.csvReads?.delete(message.portId + ':' + data[1]);
+    if (data[0] !== 'resolve' || data.length !== 3 || message.ports?.length) return message;
+    const result = data[2], raw = result?.bytes;
+    let text = result?.contentsBase64, field;
+    if (csv && raw?.[0] === 'bytes' && raw[1]?.__c2w === 'bytes' && raw[1].type === 'Uint8Array') {
+      text = raw[1].data; field = 'bytes';
+    } else if (csv && typeof result?.blob === 'string') {
+      text = result.blob; field = 'blob';
+    }
     if (typeof text !== 'string' || text.length < this.threshold * 4 / 3) return message;
-    const format = types.get(result.mimeType);
+    const format = csv ? 'csv' : types.get(result.mimeType);
     if (!format || result.tooLarge) return message;
     const size = text.length / 4 * 3 - (text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0);
     if (size < this.threshold) return message;
@@ -77,8 +96,8 @@ export class DocumentTransfers {
     const ticket = randomBytes(24).toString('hex');
     this.entries.set(ticket, { client, bytes, active: new Set(), expires: now + this.idleMs });
     this.bytes += size;
-    return { ...message, data: ['resolve', data[1], { ...result, contentsBase64: null }],
-      documentTransfer: { ticket, size, format } };
+    return { ...message, data: ['resolve', data[1], { ...result, [field ?? 'contentsBase64']: null }],
+      documentTransfer: { ticket, size, format, ...(field ? { field } : {}) } };
   }
 
   serve(req, res, client) {

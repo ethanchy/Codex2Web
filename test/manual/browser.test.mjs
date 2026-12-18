@@ -366,6 +366,45 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     })()`);
     assert.deepEqual(view, { first: ['Text only', '3', '<img src=x>'], sheets: ['First', 'Second'], injected: false, size: 80, end: '89' });
   });
+  await t.test('CSV text-editor reads bind by full path and keep multiline cells as inert text', async () => {
+    const sample = 'name,value,empty,formula\r\n"测试,表","一\n二",,=1+2\r\n' + '0001,unchanged,,text\n'.repeat(54000);
+    await client.evaluate(`(() => {
+      const panel = document.createElement('aside');
+      panel.id = 'csv-fixture'; panel.dataset.appShellFocusArea = 'right-panel';
+      panel.style.cssText = 'position:fixed;top:0;right:0;width:350px;height:400px';
+      panel.innerHTML = '<div data-app-shell-tab-panel-controller="right" data-tab-id="text-editor:local:/D:/other/test.CSV">Other</div>' +
+        '<div data-app-shell-tab-panel-controller="right" data-tab-id="text-editor:local:/D:/project/test.CSV"><button data-find-in-files>Find</button></div>';
+      document.body.append(panel);
+      const { port1, port2 } = new MessageChannel();
+      window.postMessage({ type: 'connect-app-host', port: port1 }, location.origin, [port1]);
+      const text = 'name,value,empty,formula\\r\\n"测试,表","一\\n二",,=1+2\\r\\n' + '0001,unchanged,,text\\n'.repeat(54000);
+      const bytes = new TextEncoder().encode(text);
+      window.csvEcho = false;
+      port2.onmessage = ({ data }) => {
+        if (data[0] === 'resolve') window.csvEcho = data[2].etag === 'v1' &&
+          data[2].bytes[1] instanceof Uint8Array && new TextDecoder().decode(data[2].bytes[1]) === text;
+      };
+      port2.postMessage(['push', ['pipeline', -10, [], [{ maxBytes: 41943040, path: '/D:/project/test.CSV' }]]]);
+      port2.postMessage(['resolve', 1, { bytes: ['bytes', bytes], etag: 'v1' }]);
+      window.fixtureCsvPort = port2;
+    })()`);
+    try {
+      await until(() => client.evaluate('window.csvEcho && !!document.querySelector("#csv-fixture .codex2web-workbook-open")'));
+      assert.equal(await client.evaluate('window.__C2W_METRICS__.documents.bytes'), Buffer.byteLength(sample));
+      assert.equal(await client.evaluate('document.querySelectorAll("#csv-fixture > div:first-child .codex2web-workbook-open").length'), 0);
+      await client.evaluate('document.querySelector("#csv-fixture .codex2web-workbook-open").click()');
+      await until(() => client.evaluate('!!document.querySelector(".codex2web-workbook td")'));
+      const values = await client.evaluate(`(() => {
+        const d = document.querySelector('.codex2web-workbook');
+        const row = Array.from(d.querySelectorAll('tbody tr:nth-child(2) td'), e => e.textContent);
+        const last = d.querySelector('input'); last.value = last.max; last.onchange();
+        const n = d.querySelector('tbody tr:last-child th').textContent;
+        d.close();
+        return { row, n };
+      })()`);
+      assert.deepEqual(values, { row: ['测试,表', '一\n二', '', '=1+2'], n: '54002' });
+    } finally { await client.evaluate('document.getElementById("csv-fixture").remove();window.fixtureCsvPort.close()'); }
+  });
   await t.test('authenticated PDF worker starts as a module in a real browser', async () => {
     assert.equal(await client.evaluate(`new Promise((resolve, reject) => {
       const worker = new Worker('/assets/pdf.worker.min.abcdef0123.mjs', { type: 'module' });
@@ -509,6 +548,7 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
         ['notes.txt', 'text-preview', 'true'], ['test.docx', 'docx-preview-panel', 'false'],
         ['test.PDF', 'artifact-pdf-preview-panel', 'false'],
         ['test.xlsx', 'popcorn-electron-workbook-panel', 'false'],
+        ['test.CSV', 'popcorn-electron-workbook-panel', 'false'],
         ['test.pptx', 'popcorn-electron-presentation-panel', 'false'],
       ]) {
         await client.evaluate(`(() => {

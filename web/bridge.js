@@ -490,28 +490,38 @@
   let documentReader;
   function observePreviewRequest(entry, data) {
     // App Host assigns increasing import ids per port, starting at 1.
-    // Only opt the local artifact PDF reader into ranges. Track XLSX reads
+    // Only opt the local artifact PDF reader into ranges. Track table reads
     // so the optional text view can reuse the exact same, authorized bytes.
     if (!Array.isArray(data)) return;
     const [op, call] = data;
     if (op !== 'push' && op !== 'stream' && op !== 'pipe') return;
     const id = ++entry.importId;
-    if (op !== 'push' || call?.[0] !== 'pipeline' || call[2]?.[0] !== 'readBinary') return;
+    if (op !== 'push' || call?.[0] !== 'pipeline' || !Array.isArray(call[2])) return;
     const params = call[3]?.[0];
-    if (params?.hostId !== 'local' || params.maxBytes !== 40 * 1024 * 1024 ||
-        typeof params.path !== 'string') return;
-    const pdf = cfg.pdfRanges && /\.pdf$/i.test(params.path);
-    if (!pdf && !(cfg.workbookModule && /\.xlsx$/i.test(params.path))) return;
+    if (params?.maxBytes !== 40 * 1024 * 1024 || typeof params.path !== 'string') return;
+    const binary = call[2][0] === 'readBinary' && params.hostId === 'local';
+    // CSV uses the text-editor tab and usually readLocalWorkspaceFileBytes
+    // (a direct callable with an empty method list), not the XLSX reader.
+    const csv = cfg.workbookModule && /\.csv$/i.test(params.path) && (binary ||
+      (!call[2].length && params.hostId == null) ||
+      (call[2][0] === 'read' && params.hostId === 'local' && params.representation === 'blob'));
+    const pdf = binary && cfg.pdfRanges && /\.pdf$/i.test(params.path);
+    if (!pdf && !csv && !(binary && cfg.workbookModule && /\.xlsx$/i.test(params.path))) return;
     const pending = entry.previewReads ??= new Map();
     if (pending.size >= 32) pending.delete(pending.keys().next().value);
     pending.set(id, pdf ? { pdf: true } : { workbook: params.path });
+    if (csv) return id;
   }
   async function receiveDocument(entry, message, preview) {
     const data = decoder(message.data);
     try {
       documentReader ??= import(cfg.documentModule).then(module => module.createDocumentReader(cfg, metrics));
       const read = await documentReader;
-      data[2].contentsBase64 = await read(message.documentTransfer, preview?.pdf);
+      const ref = message.documentTransfer;
+      const payload = await read(ref, preview?.pdf);
+      if (ref.field === 'bytes') data[2].bytes = ['bytes', payload];
+      else if (ref.field === 'blob') data[2].blob = payload;
+      else data[2].contentsBase64 = payload;
       if (ports.get(message.portId) === entry) {
         entry.port.postMessage(data);
         if (preview?.workbook) rememberWorkbook(preview.workbook, data[2]);
@@ -540,11 +550,16 @@
         if (metrics.transport !== 'websocket') await nativeReady;
         const startupBatch = !priority && metrics.transport === 'websocket' && workspaceStarting();
         while (entry.batch.length && !pageClosed && ports.has(id)) {
-          const values = [];
+          const values = [], csvReads = [];
           let bytes = 0;
-          do { const value = entry.batch.shift(); values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes; }
+          do {
+            const value = entry.batch.shift();
+            if (value.csvId) csvReads.push(value.csvId);
+            values.push(value.data); bytes += value.bytes; entry.bytes -= value.bytes;
+          }
           while (entry.batch.length && values.length < maxPortBatchCount && bytes < targetPortBatchBytes);
-          const result = request({ operation: 'send-batch', portId: id, data: values, ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
+          const result = request({ operation: 'send-batch', portId: id, data: values,
+            ...(csvReads.length ? { csvReads } : {}), ...(startupBatch ? { startupBatch: true } : {}) }, true, priority);
           if (metrics.transport === 'websocket') void result.catch(failed);
           else await result;
         }
@@ -552,7 +567,7 @@
       finally { entry.flushing = false; }
     }
     port.addEventListener('message', event => {
-      observePreviewRequest(entry, event.data);
+      const csvId = observePreviewRequest(entry, event.data);
       const data = encoder(event.data);
       // Wait for the transport, not each remote acknowledgement. The connect
       // request is enqueued before these sends; the gateway orders native ports.
@@ -563,7 +578,7 @@
         const bytes = new Blob([JSON.stringify(data)]).size;
         entry.bytes += bytes;
         if (entry.bytes > maxBytes || entry.batch.length >= maxQueue) throw new Error('消息积压，请检查网络后重新连接。');
-        entry.batch.push({ data, bytes });
+        entry.batch.push({ data, bytes, csvId });
         if (!entry.flushing && !entry.timer) {
           let delay = 4;
           if (metrics.transport === 'websocket') {
@@ -613,8 +628,9 @@
       // RPC resolutions carry their own ids. Never stall the chat stream on a file fetch.
       if (message.documentTransfer) void receiveDocument(entry, message, preview);
       else {
-        entry.port.postMessage(decoder(rpc), transferred);
-        if (preview?.workbook) rememberWorkbook(preview.workbook, rpc[2]);
+        const decoded = decoder(rpc);
+        entry.port.postMessage(decoded, transferred);
+        if (preview?.workbook) rememberWorkbook(preview.workbook, decoded[2]);
       }
       return;
     }
@@ -821,9 +837,11 @@
   const mobileSidebarMedia = matchMedia('(max-width: 700px)');
   let workbookTabs;
   function rememberWorkbook(path, result) {
-    if (typeof result?.contentsBase64 !== 'string' || !result.contentsBase64 || result.tooLarge) return;
+    const raw = result?.bytes?.[0] === 'bytes' ? result.bytes[1] : null;
+    const encoded = raw ?? result?.contentsBase64 ?? result?.blob;
+    if (result?.tooLarge || !(encoded instanceof Uint8Array || typeof encoded === 'string')) return;
     workbookTabs ??= new WeakMap();
-    const normalized = path.replaceAll('\\', '/');
+    const normalized = path.replaceAll('\\', '/').replace(/^\/(?=[a-z]:\/)/i, '');
     const name = normalized.split('/').pop();
     const key = value => /^[a-z]:\//i.test(normalized) ? value.toLowerCase() : value;
     const bind = () => {
@@ -832,8 +850,8 @@
         let decoded = id;
         try { decoded = decodeURIComponent(id); } catch {}
         // Do not bind by basename: two open tabs can have identical names.
-        if (![id, decoded].some(value => key(value.replaceAll('\\', '/')).endsWith(':' + key(normalized)))) continue;
-        workbookTabs.set(tab, { id: tab.dataset.tabId, name, encoded: result.contentsBase64 });
+        if (![id, decoded].some(value => key(value.replaceAll('\\', '/').replace(/:\/(?=[a-z]:\/)/i, ':')).endsWith(':' + key(normalized)))) continue;
+        workbookTabs.set(tab, { id, name, encoded });
         scheduleMobileSidebarSync();
         return true;
       }
@@ -851,7 +869,7 @@
         button?.remove(); workbookTabs.delete(tab); continue;
       }
       if (!tab.getBoundingClientRect().width) continue;
-      const anchor = tab.querySelector('button[data-viewer-action-menu-trigger],button[data-viewer-header-overflow-trigger]');
+      const anchor = tab.querySelector('button[data-viewer-action-menu-trigger],button[data-viewer-header-overflow-trigger],button[data-find-in-files]');
       if (button) {
         if (anchor && button.classList.contains('is-standalone')) {
           button.classList.remove('is-standalone');
@@ -885,6 +903,7 @@
   const previewPanels = new Map([
     ['pdf', 'artifact-pdf-preview-panel'], ['docx', 'docx-preview-panel'],
     ['pptx', 'popcorn-electron-presentation-panel'], ['xlsx', 'popcorn-electron-workbook-panel'],
+    ['csv', 'popcorn-electron-workbook-panel'],
   ]);
   // A 390px phone can otherwise have just 156px left for a full page.
   // Follow only a direct file selection, not a restored tab or a folder click.

@@ -243,6 +243,8 @@ export async function startGateway(options = {}) {
     if (body.operation === 'connect-manager' && (body.hostId === undefined || body.generation === undefined)) throw new Error('Invalid manager connection');
     if (workerOperation && (typeof body.workerId !== 'string' || !body.workerId.length || body.workerId.length > 128 || /[\x00-\x1f\x7f]/.test(body.workerId))) throw new Error('Invalid worker');
     if (body.operation === 'send-batch' && (!Array.isArray(body.data) || !body.data.length || body.data.length > 64)) throw new Error('Invalid message batch');
+    if (body.operation === 'send-batch' && Array.isArray(body.csvReads) && body.csvReads.length <= body.data.length)
+      documents.expectCsv(client, body.portId, body.csvReads);
     client.pending++; client.pendingBytes += bytes; client.metrics.requests++;
     const received = performance.now();
     const run = async (command = entry) => {

@@ -64,6 +64,7 @@ export function createDocumentReader(cfg, metrics) {
     }
     try {
       const bytes = await read(ref);
+      if (ref.field === 'bytes') return bytes;
       if (bytes.toBase64) return bytes.toBase64();
       // Avoid an unbounded spread or a byte-by-byte JS string on older browsers.
       return await new Promise((resolve, reject) => {
