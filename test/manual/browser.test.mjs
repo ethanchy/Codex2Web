@@ -695,9 +695,29 @@ test('direct App attachment, mapped browser input, native Git ports and connecti
     document.querySelector("#fixture-right-full-toggle").hidden = false;
   })()`);
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-right-panel-open")&&!window.fixtureRightPromotions&&document.querySelector("#fixture-sidebar-main").getAttribute("data-app-shell-workspace-layout")==="split"&&getComputedStyle(document.querySelector("#fixture-right-panel")).position==="fixed"&&document.querySelector("#fixture-right-panel").getBoundingClientRect().width>=389&&document.querySelector("#fixture-right-panel").getBoundingClientRect().right>=389&&document.querySelector("#fixture-right-content").hasAttribute("data-c2w-mobile-thread-right-content")&&document.querySelector("#fixture-right-content").getBoundingClientRect().width>=389&&document.querySelector("#fixture-right-new-tab").hasAttribute("data-c2w-mobile-right-new-tab")&&parseFloat(getComputedStyle(document.querySelector("#fixture-right-new-tab")).paddingTop)<=60&&!document.querySelector("#fixture-right-header").hasAttribute("data-c2w-mobile-thread-right-header")&&getComputedStyle(document.querySelector("#fixture-right-header")).position!=="fixed"&&getComputedStyle(document.querySelector("#fixture-sidebar-main")).display==="none"&&!document.querySelector(".codex2web-mobile-panel-close")&&getComputedStyle(document.querySelector("#fixture-mobile-back")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-forward")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-new-chat")).display==="none"&&getComputedStyle(document.querySelector("#fixture-mobile-edit")).display==="none"&&document.querySelector("#fixture-right-full-toggle").getBoundingClientRect().width<=32&&getComputedStyle(document.querySelector("#fixture-right-full-label")).display==="none"'));
+  await client.evaluate(`(() => {
+    const toggle = document.querySelector('#fixture-right-full-toggle');
+    toggle.dataset.appShellWorkspaceLayoutToggle = 'main';
+    toggle.dataset.appShellFocusArea = 'main';
+    toggle.setAttribute('aria-pressed', 'true');
+    toggle.setAttribute('aria-label', '隐藏标签页');
+    const other = toggle.cloneNode(false);
+    other.id = 'fixture-unrelated-main';
+    other.setAttribute('aria-label', 'Other action');
+    toggle.before(other);
+  })()`);
+  await wait(250);
+  assert.equal(await client.evaluate(`(() => {
+    const toggle = document.querySelector('#fixture-right-full-toggle');
+    const other = document.querySelector('#fixture-unrelated-main');
+    return toggle.hasAttribute('data-c2w-mobile-right-full-toggle') && toggle.offsetWidth === 32 &&
+      !other.hasAttribute('data-c2w-mobile-right-full-toggle') && !window.fixtureRightPromotions;
+  })()`), true, 'only the active main-area tab toggle receives the mobile layout');
+  await client.evaluate('document.querySelector("#fixture-unrelated-main").remove()');
   await client.evaluate('document.querySelector("#fixture-right-panel").setAttribute("aria-hidden","true");document.querySelector("#fixture-right-full-toggle").hidden=true;document.querySelector("#fixture-right-full-toggle").setAttribute("aria-pressed","false");document.querySelector("#fixture-sidebar-main").setAttribute("data-app-shell-workspace-layout","split")');
   await until(() => client.evaluate('!document.documentElement.hasAttribute("data-c2w-mobile-right-panel-open")&&!window.fixtureRightPromotions&&document.documentElement.hasAttribute("data-c2w-mobile-left-panel-open")&&Boolean(document.querySelector(".codex2web-mobile-panel-close"))'));
   await wait(250);
+  assert.equal(await client.evaluate('document.querySelector("#fixture-right-full-toggle").hasAttribute("data-c2w-mobile-right-full-toggle")'), false);
   assert.equal(await client.evaluate('document.documentElement.hasAttribute("data-c2w-mobile-right-panel-open")||getComputedStyle(document.querySelector("#fixture-sidebar-main")).display==="none"'), false, 'an aria-hidden mounted right panel must not re-hide the conversation layout');
   await client.evaluate('document.querySelector(".codex2web-mobile-panel-close").click()');
   await until(() => client.evaluate('document.documentElement.hasAttribute("data-c2w-full-sidebar-hidden")&&!document.querySelector(".codex2web-mobile-panel-close")'));

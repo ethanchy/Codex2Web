@@ -1062,7 +1062,14 @@
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
       if (style.display === 'flex' && style.flexDirection === 'column' && parseFloat(style.paddingTop) > 80 && rect.width > 150) threadRightNewTab = element;
     }
-    const threadRightToggles = [...document.querySelectorAll('[data-app-shell-workspace-layout-toggle="right-panel"]')];
+    const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
+    // The native tabs toggle can live in the main header. Do not style other
+    // main-area controls or a hidden tab's button as a fullscreen toggle.
+    const threadRightToggles = rightOpen ? [...document.querySelectorAll(
+      '[data-app-shell-workspace-layout-toggle="right-panel"],' +
+      'button[data-app-shell-workspace-layout-toggle="main"][data-app-shell-focus-area="main"][aria-pressed="true"]'
+    )].filter(button => button.dataset.appShellWorkspaceLayoutToggle === 'right-panel' ||
+      /^(?:隐藏标签页|隱藏分頁|hide tabs|退出全屏视图|exit full screen view)$/i.test(sidebarLabel(button))) : [];
     const threadRightToggle = threadRightToggles.find(element => {
       const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.display !== 'none' && !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]');
     }) || threadRightToggles.find(element => !element.closest('[aria-hidden="true"],[data-app-shell-active-page="false"]')) || null;
@@ -1084,7 +1091,6 @@
     for (const element of document.querySelectorAll('[data-c2w-mobile-right-new-tab]')) if (element !== threadRightNewTab) element.removeAttribute('data-c2w-mobile-right-new-tab');
     for (const element of document.querySelectorAll('[data-c2w-mobile-thread-layout]')) if (element !== threadLayout) element.removeAttribute('data-c2w-mobile-thread-layout');
     leftPanel?.setAttribute('data-c2w-mobile-left-panel', ''); threadRightPanel?.setAttribute('data-c2w-mobile-thread-right-panel', ''); threadRightContent?.setAttribute('data-c2w-mobile-thread-right-content', ''); threadRightNewTab?.setAttribute('data-c2w-mobile-right-new-tab', ''); threadLayout?.setAttribute('data-c2w-mobile-thread-layout', '');
-    const rightOpen = mobileSidebarMedia.matches && Boolean(threadRightPanel);
     const leftOpen = mobileSidebarMedia.matches && !rightOpen && sidebarToggleState(toggle) === 'expanded' && Boolean(leftPanel);
     document.documentElement.toggleAttribute('data-c2w-mobile-left-panel-open', leftOpen);
     document.documentElement.toggleAttribute('data-c2w-mobile-right-panel-open', rightOpen);
@@ -1330,7 +1336,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     const sidebarObserver = new MutationObserver(() => { scheduleMobileSidebarSync(); scheduleConversationWidthSync(); });
     sidebarObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'aria-selected', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-right-panel-full-width'] });
+      attributeFilter: ['aria-label', 'aria-pressed', 'aria-hidden', 'aria-selected', 'title', 'hidden', 'data-app-shell-sidebar-open', 'data-app-shell-trailing-sidebar-visible', 'data-app-shell-workspace-layout', 'data-app-shell-workspace-layout-toggle', 'data-app-shell-focus-area', 'data-app-shell-right-panel-full-width'] });
     scheduleMobileSidebarSync(); scheduleConversationWidthSync();
     const root = document.getElementById('root');
     if (!root?.querySelector('.startup-loader')) return;

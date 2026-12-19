@@ -15,6 +15,27 @@ export function fileTreeImports(base, chunk = fileTreeChunk) {
   return Object.fromEntries([asset, '/codex/' + chunk, base + chunk].map(url => [url, variant]));
 }
 
+// Newer builds no longer combine live and cached Git state. Verify that the
+// query, plain tree and populated tree all belong to the same workspace.
+// Never infer that from a minified module name or from a null check alone.
+function directQueryGate(source) {
+  const gate = /let ([\w$]+)=([\w$]+),([\w$]+)=(?:\(0,[\w$]+\.[\w$]+\)|[\w$]+\.[\w$]+)\([\w$]+\.[\w$]+,\1\);if\(void 0===\3\)return null;if\(null==\3\)\{/g;
+  const matches = [...source.matchAll(gate)];
+  if (matches.length !== 1) return null;
+  const [anchor, query, slot, value] = matches[0], index = matches[0].index;
+  const before = source.slice(Math.max(0, index - 512), index);
+  const after = source.slice(index + anchor.length, index + anchor.length + 384);
+  const w = after.match(/\(0,[\w$]+\.jsx\)\([\w$]+\.[\w$]+,\{\.\.\.([\w$]+),includeHidden:!0\}\)/)?.[1];
+  if (!w || !before.includes(`{workspace:${w}}=`) ||
+      !before.includes(`${slot}=${w}&&!${w}.isOverview?{hostId:${w}.hostId,root:${w}.root,`) ||
+      !before.includes(`comparisonTarget:${w}.comparisonTarget,showChanges:${w}.showChanges}:null`) ||
+      !after.includes(`{tree:${value},input:${query},workspace:${w}}`)) return null;
+  // The existing loose null check already selects the official plain tree.
+  // Only skip the pending return; never replace the query result or hook.
+  const at = index + anchor.indexOf(')return null;');
+  return { at, condition: `&&(!${query}||${query}.showChanges||${query}.comparisonTarget?.source==="last-turn")` };
+}
+
 export function renderTreeWhileGitLoads(bytes, chunk = fileTreeChunk) {
   const source = bytes.toString('utf8');
   if (chunk !== fileTreeChunk) {
@@ -22,6 +43,11 @@ export function renderTreeWhileGitLoads(bytes, chunk = fileTreeChunk) {
     // renders the official directory view; undefined means Git is pending.
     const gate = /let ([\w$]+)=void 0===([\w$]+)\?([\w$]+):\2;if\(void 0===\1\|\|void 0===\2&&([\w$]+)\?\.showChanges&&null!=\4\.comparisonTarget&&null!=\1&&!([\w$]+)\(\1\.comparison,\4\.comparisonTarget\)\)return null;/g;
     const matches = [...source.matchAll(gate)];
+    const direct = directQueryGate(source);
+    if (direct) {
+      if (matches.length) return bytes;
+      return Buffer.from(source.slice(0, direct.at) + direct.condition + source.slice(direct.at));
+    }
     if (matches.length !== 1 || !source.includes('lvap(')) return bytes;
     const [anchor, value, live, , query, compare] = matches[0], index = matches[0].index;
     const before = source.slice(Math.max(0, index - 1024), index);

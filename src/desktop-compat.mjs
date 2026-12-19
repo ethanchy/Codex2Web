@@ -144,7 +144,8 @@ function discover(profile, archive) {
   for (const item of js) {
     if (!dependencies.has(item.id) || item.length > 1024 * 1024) continue;
     const b = jsBytes(item);
-    if (b?.includes('lvap(') && renderTreeWhileGitLoads(b, item.file) !== b) trees.push(item.file);
+    if (b?.includes('includeHidden:!0') && b.includes('comparisonTarget') &&
+        renderTreeWhileGitLoads(b, item.file) !== b) trees.push(item.file);
     if (b && adaptPdfPanel(b) !== b) pdfPanels.push(item.file);
   }
   if (one(trees)) profile.tree = trees[0];

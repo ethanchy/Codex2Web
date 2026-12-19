@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { runInNewContext } from 'node:vm';
+import { renderTreeWhileGitLoads } from '../src/workspace-file-tree.mjs';
 import { resolveDesktopProfile, profileStatus } from '../src/desktop-compat.mjs';
 import { recentInitialRoute } from '../src/recent-conversation.mjs';
 import { PROJECT_ROOT } from '../src/paths.mjs';
@@ -68,6 +70,40 @@ test('unseen repacks resolve independent adapters by manifest and structure, onc
     const count = f.reads();
     assert.equal(resolveDesktopProfile(fp, f.archive), p);
     assert.equal(f.reads(), count);
+  }
+});
+
+test('discovers a renamed workspace tree and only enters the plain view for pending normal workspaces', () => {
+  const f = fixture(5500);
+  const component = `({renamed(props,live){
+    const api={read:()=>live},store={},react={jsx:(type,p)=>p},view={plain:1};let pending,{workspace:w}=props;
+    pending=w&&!w.isOverview?{hostId:w.hostId,root:w.root,environmentId:w.environmentId,comparisonRoot:w.comparisonRoot,comparisonTarget:w.comparisonTarget,showChanges:w.showChanges}:null;
+    let query=pending,result=api.read(store.git,query);if(void 0===result)return null;if(null==result){return w?(0,react.jsx)(view.plain,{...w,includeHidden:!0}):null}
+    return (0,react.jsx)(2,{tree:result,input:query,workspace:w})
+  }})`;
+  const key = 'webview/' + f.tree;
+  const header = f.data[key].toString().split('__webpack_modules__=')[0];
+  f.data[key] = Buffer.from(header + '__webpack_modules__=' + component);
+  const profile = resolveDesktopProfile('new-tree-layout', f.archive);
+  assert.equal(profile.tree, f.tree);
+  const original = runInNewContext(component).renamed;
+  const patched = renderTreeWhileGitLoads(Buffer.from(component), f.tree);
+  const render = runInNewContext(patched.toString()).renamed;
+  const workspace = { root: 'fixture', hostId: 'local' };
+  assert.equal(original({ workspace }), null);
+  assert.equal(render({ workspace }).root, workspace.root);
+  assert.equal(render({ workspace }, null).includeHidden, true);
+  const ready = { entries: ['loaded'] };
+  assert.equal(render({ workspace }, ready).tree, ready);
+  for (const opt of [{ isOverview: true }, { showChanges: true }, { comparisonTarget: { source: 'last-turn' } }]) {
+    assert.equal(render({ workspace: { ...workspace, ...opt } }), null);
+  }
+  assert.equal(render({ workspace: null }), null);
+  for (const src of [component.repeat(2), component.replace('store.git,query', 'store.git,other'),
+    component.replace('...w,', '...other,'), component.replace('tree:result', 'tree:other'),
+    component.replace('!w.isOverview', '!w.isSomething'), patched.toString()]) {
+    const raw = Buffer.from(src);
+    assert.equal(renderTreeWhileGitLoads(raw, f.tree), raw);
   }
 });
 
