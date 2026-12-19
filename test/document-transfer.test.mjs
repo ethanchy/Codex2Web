@@ -136,6 +136,31 @@ test('PDF hook refuses unknown, ambiguous or incorrectly linked components', () 
   }
 });
 
+test('PDF.js keeps its versioned wasmUrl and worker with both bytes and range inputs', () => {
+  const panel = '/*PdfPreviewPanel: artifact-pdf-preview-panel*/function open(input){let task,worker,port;' +
+    'let buf=function(v){try{return decode(v)}catch{return null}}(input);if(null==buf)return void fail("error");let src=ui.pdfWorkerSrc;' +
+    '(port=new Worker(src)).addEventListener("error",fail),worker=lib.PDFWorker.create({port:port}),' +
+    '(task=lib.getDocument({data:buf,wasmUrl:`/assets/pdfjs/${lib.version}/`,worker:worker})).onPassword=fail}';
+  const patched = adaptPdfPanel(Buffer.from(panel)).toString();
+  const worker = {}, range = {}, bytes = new Uint8Array([17]);
+  const seen = [];
+  const lib = { version: '5.4.296', PDFWorker: { create: () => worker },
+    getDocument(options) { seen.push(options); return {}; } };
+  // Execute only this synthetic component, not the installed App bundle.
+  const open = new Function('globalThis', 'lib', 'ui', 'Worker', 'fail', 'decode', patched + ';return open')(
+    { __C2W_PDF_SOURCE__: input => input === 'ticket' ? { range, disableStream: true } : null },
+    lib, { pdfWorkerSrc: 'fixture' }, class { addEventListener() {} }, assert.fail, () => bytes);
+  open('ticket');
+  open('bytes');
+  const wasmUrl = '/assets/pdfjs/5.4.296/';
+  assert.deepEqual(seen, [{ range, disableStream: true, wasmUrl, worker }, { data: bytes, wasmUrl, worker }]);
+  for (const source of [panel.replace('lib.version', 'other.version'), panel.replace('/assets/', '/unknown/'),
+    panel.replace('worker:worker', 'worker:other'), panel + panel, patched]) {
+    const raw = Buffer.from(source);
+    assert.equal(adaptPdfPanel(raw), raw);
+  }
+});
+
 test('a first block and a stripped Range are both verified without falling back to a whole download', async t => {
   const metrics = {}, calls = [];
   const reader = createDocumentReader({ clientId: 'c', csrf: 'token' }, metrics);
